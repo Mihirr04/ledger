@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
-import { analyze, fetchProfiles } from "./api.js";
+import { AuthError, analyze, clearCredentials, fetchProfiles, setCredentials } from "./api.js";
 import CompanyPicker from "./components/CompanyPicker.jsx";
 import FileUpload from "./components/FileUpload.jsx";
 import RatioTable from "./components/RatioTable.jsx";
 import PrimaryRisks from "./components/PrimaryRisks.jsx";
 import DiligenceChecklist from "./components/DiligenceChecklist.jsx";
 import NeedsReview from "./components/NeedsReview.jsx";
+import LoginGate from "./components/LoginGate.jsx";
 
 export default function App() {
   // Everything below lives only in React state for the life of the page.
-  // No localStorage/sessionStorage: refreshing the page starts over.
+  // No localStorage/sessionStorage: refreshing the page starts over,
+  // including the backend credential entered via LoginGate below.
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [authError, setAuthError] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [profilesError, setProfilesError] = useState(null);
   const [selectedProfileId, setSelectedProfileId] = useState("");
@@ -18,14 +22,31 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState(null);
   const [result, setResult] = useState(null);
 
-  useEffect(() => {
+  function loadProfiles() {
     fetchProfiles()
       .then((data) => {
+        setNeedsAuth(false);
+        setAuthError(null);
         setProfiles(data);
         if (data.length > 0) setSelectedProfileId(data[0].id);
       })
-      .catch((err) => setProfilesError(err.message));
-  }, []);
+      .catch((err) => {
+        if (err instanceof AuthError) {
+          clearCredentials();
+          setNeedsAuth(true);
+          setAuthError(err.message);
+        } else {
+          setProfilesError(err.message);
+        }
+      });
+  }
+
+  useEffect(loadProfiles, []);
+
+  function handleLogin(username, password) {
+    setCredentials(username, password);
+    loadProfiles();
+  }
 
   async function handleAnalyze(e) {
     e.preventDefault();
@@ -39,10 +60,20 @@ export default function App() {
       const data = await analyze({ files, profileId: selectedProfileId });
       setResult(data);
     } catch (err) {
-      setAnalyzeError(err.message);
+      if (err instanceof AuthError) {
+        clearCredentials();
+        setNeedsAuth(true);
+        setAuthError(err.message);
+      } else {
+        setAnalyzeError(err.message);
+      }
     } finally {
       setLoading(false);
     }
+  }
+
+  if (needsAuth) {
+    return <LoginGate onSubmit={handleLogin} error={authError} />;
   }
 
   return (
