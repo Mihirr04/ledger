@@ -36,6 +36,7 @@ npm run dev
 Ledger/
 ├── CLAUDE.md                       # Full project context for Claude Code
 ├── README.md                       # This file
+├── render.yaml                     # Render Blueprint: both services in one file
 ├── requirements.txt                 # pandas, openpyxl, fastapi, uvicorn, python-multipart, httpx
 ├── src/
 │   ├── schema.py                   # Financials + YearData dataclasses
@@ -67,7 +68,7 @@ Ledger/
 │   │   ├── labels.js                # snake_case -> display label formatting
 │   │   └── components/             # CompanyPicker, FileUpload, RatioTable, PrimaryRisks,
 │   │                                # DiligenceChecklist, NeedsReview, StatusBadge
-│   ├── server.js                   # prod static server + HTTP Basic auth gate (Railway)
+│   ├── server.js                   # prod static server + HTTP Basic auth gate (Render)
 │   └── .env.development            # VITE_API_BASE_URL for local dev (not a secret, tracked)
 └── data/                           # Uploaded financials (gitignored)
 ```
@@ -96,44 +97,78 @@ Set the *same* values for both services in any deployment, since it's one
 shared credential gating both, not two independent logins. Never commit
 these values; they're env vars, not a `.env` file.
 
-## Deployment (Railway)
+## Deployment (Render)
 
-Two services from this one repo: the FastAPI backend (repo root) and the
-static frontend build (`frontend/`). Railway over Render here mainly
-because Render's free web services spin down on idle and cold-start on the
-next request, which is a bad experience for an internal tool a few analysts
-check a handful of times a day; Railway's usage-based pricing doesn't have
-that penalty. Either would work architecturally.
+Two services from this one repo: the FastAPI backend (repo root, Python web
+service) and the frontend (`frontend/`, Node web service running
+`server.js`, not Render's native static-site hosting, since `server.js` is
+what enforces the shared auth gate — a plain static site has no hook to
+check credentials before serving files). Both run on Render's **free**
+tier: free web services spin down after 15 minutes idle, and the next
+request cold-starts (the dyno has to boot again, tens of seconds before it
+responds). That's expected behavior for a tool a few analysts check a
+handful of times a day, not a bug, and it's why free tier is fine here.
+
+There are two ways to set this up. `render.yaml` in the repo root
+(a Render "Blueprint") proposes both services at once and is faster; the
+manual dashboard steps below are the same thing done by hand and are worth
+knowing regardless, since the two cross-referencing env vars need a manual
+follow-up either way.
+
+### Option A: Blueprint (`render.yaml`)
+
+1. Render dashboard -> **New +** -> **Blueprint**.
+2. Connect the `Mihirr04/ledger` GitHub repo (Render will ask for GitHub
+   access the first time; authorize only this repo if given the choice).
+3. Render detects `render.yaml` and shows both services (`ledger-api`,
+   `ledger-frontend`) with their build/start commands already filled in.
+   It'll prompt for the env vars marked `sync: false`: `LEDGER_USERNAME`,
+   `LEDGER_PASSWORD` on both, plus `LEDGER_ALLOWED_ORIGINS` (backend) and
+   `VITE_API_BASE_URL` (frontend). Leave those last two blank for now,
+   you don't have either URL until both services exist.
+4. Click **Apply**. Both services build and deploy. Note their URLs from
+   the dashboard, each is `https://<service-name>-<random>.onrender.com`.
+5. Go to **Close the loop** below.
+
+### Option B: Manual setup
 
 **Backend service**
-1. Railway dashboard -> New Project -> Deploy from GitHub repo -> this repo.
-2. Service settings -> Root Directory: `/` (repo root, where `requirements.txt`
-   lives so Nixpacks detects it as a Python service).
-3. Start command: `uvicorn src.api.main:app --host 0.0.0.0 --port $PORT`
-4. Variables: `LEDGER_USERNAME`, `LEDGER_PASSWORD` (pick values now, reuse
-   them for the frontend service below). Leave `LEDGER_ALLOWED_ORIGINS`
-   unset for the moment, come back to it after step 10.
-5. Deploy. Note the generated URL, e.g. `https://ledger-api-xxxx.up.railway.app`.
+1. Render dashboard -> **New +** -> **Web Service** -> connect the
+   `Mihirr04/ledger` GitHub repo.
+2. Root Directory: leave blank (repo root, where `requirements.txt` lives).
+3. Runtime: **Python 3**.
+4. Build Command: `pip install -r requirements.txt`
+5. Start Command: `uvicorn src.api.main:app --host 0.0.0.0 --port $PORT`
+6. Instance Type: **Free**.
+7. Environment -> add `LEDGER_USERNAME`, `LEDGER_PASSWORD` (pick values
+   now, reuse them for the frontend service below). Leave
+   `LEDGER_ALLOWED_ORIGINS` unset for the moment.
+8. Create Web Service. Wait for the first deploy, then note the URL Render
+   assigns, e.g. `https://ledger-api-xxxx.onrender.com`.
 
 **Frontend service**
-6. Same Railway project -> New Service -> Deploy from GitHub repo -> this repo again.
-7. Service settings -> Root Directory: `/frontend` (so Nixpacks finds
-   `package.json` and detects Node instead of Python).
-8. Build command: `npm install && npm run build`
-9. Start command: `npm run start` (runs `server.js`, which serves the
-   build and enforces the auth gate).
-10. Variables: `LEDGER_USERNAME`, `LEDGER_PASSWORD` (same values as the
-    backend), and `VITE_API_BASE_URL` set to the backend URL from step 5.
-    This one has to be set before/at build time, Vite bakes it into the
-    built JS, setting it later without rebuilding won't work.
-11. Deploy. Note this URL too, e.g. `https://ledger-xxxx.up.railway.app`.
+9. Render dashboard -> **New +** -> **Web Service** -> same GitHub repo again.
+10. Root Directory: `frontend`
+11. Runtime: **Node**.
+12. Build Command: `npm install && npm run build`
+13. Start Command: `npm run start` (runs `server.js`, which serves the
+    build and enforces the auth gate).
+14. Instance Type: **Free**.
+15. Environment -> add `LEDGER_USERNAME`, `LEDGER_PASSWORD` (same values as
+    the backend), and `VITE_API_BASE_URL` set to the backend URL from step
+    8. This one has to be set before the build runs, Vite bakes it into
+    the built JS; changing it later requires a rebuild, not just a restart.
+16. Create Web Service. Note this URL too, e.g. `https://ledger-frontend-xxxx.onrender.com`.
 
-**Close the loop**
-12. Back on the backend service, set `LEDGER_ALLOWED_ORIGINS` to the
-    frontend URL from step 11 (comma-separate if you also want local dev
-    to keep working against the deployed backend) and redeploy. Without
-    this the browser's CORS check blocks the deployed frontend from
-    calling the deployed backend, even though both are up.
+### Close the loop
+
+However you got here, one step is unavoidable: go back to the **backend**
+service's Environment tab and set `LEDGER_ALLOWED_ORIGINS` to the frontend
+URL you now have (comma-separate additional origins, e.g. `http://localhost:5173`,
+if you also want local dev to reach the deployed backend). Saving triggers
+a redeploy automatically. Without this the browser's CORS check blocks the
+deployed frontend from calling the deployed backend, even though both are
+individually up and healthy.
 
 **Before any of this touches a repo the team can see:** confirmed
 `.gitignore` excludes `data/` and all spreadsheet/PDF extensions (real deal
@@ -141,7 +176,9 @@ data), `.env`/`.env.local`/`.env.production`/`.env*.local` (secrets), and
 `node_modules/`/`frontend/dist/` (build artifacts) — see the `.gitignore`
 check-ignore output from this session. `frontend/.env.development` is the
 one tracked exception, it only holds the local API base URL, never a
-credential.
+credential. Real company profiles follow the same rule: every
+`profiles/*.py` is gitignored except `sample_co.py`, so no deal-specific
+covenant data is in the repo Render (or anyone else) can see.
 
 ## Where to pick up
 

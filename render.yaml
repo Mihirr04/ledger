@@ -1,0 +1,49 @@
+## Render Blueprint — deploys both services from this one repo.
+##
+## Use via Render dashboard: New + -> Blueprint -> connect this repo ->
+## Render finds this file and proposes both services below. You still have
+## to fill in LEDGER_USERNAME/LEDGER_PASSWORD (shared, matching values on
+## both) plus LEDGER_ALLOWED_ORIGINS and VITE_API_BASE_URL, all four use
+## `sync: false` so Render prompts for them instead of anyone committing
+## real values here. The two URL-dependent ones (LEDGER_ALLOWED_ORIGINS,
+## VITE_API_BASE_URL) can't be filled in correctly until the *other*
+## service's URL exists, so on a first deploy leave them blank and go back
+## and set them after both services are live — see README.md's Deployment
+## section for the exact walkthrough either way (Blueprint or manual).
+##
+## Both services are free tier: they spin down after 15 minutes idle and
+## the next request cold-starts (tens of seconds). Expected, not a bug,
+## for a tool a few analysts check a handful of times a day.
+
+services:
+  - type: web
+    name: ledger-api
+    env: python
+    plan: free
+    region: oregon
+    rootDir: .
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn src.api.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: LEDGER_USERNAME
+        sync: false
+      - key: LEDGER_PASSWORD
+        sync: false
+      - key: LEDGER_ALLOWED_ORIGINS
+        sync: false
+
+  - type: web
+    name: ledger-frontend
+    env: node
+    plan: free
+    region: oregon
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: LEDGER_USERNAME
+        sync: false
+      - key: LEDGER_PASSWORD
+        sync: false
+      - key: VITE_API_BASE_URL
+        sync: false
