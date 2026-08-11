@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from .field_mapping import MappedSheet
-from .raw_extract import RawSheet
+from .grid_extract import RawSheet
 from ..schema import Financials, YearData
 
 _MONTHS = {

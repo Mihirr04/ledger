@@ -2,19 +2,20 @@
 Minimal FastAPI wrapper around the existing pipeline.
 
 This module is intentionally thin: it adapts HTTP multipart uploads into
-the file paths src/parsing already expects, then calls the same four
-functions test_pipeline_end_to_end.py calls (extract_raw, map_raw,
-assign_years_multi_sheet, compute_all, generate_risk_summary) in the same
-order. No thresholds, no ratio math, no mapping decisions live here, that
-would duplicate judgment that already lives in src/parsing, src/ratios,
-and src/flagging.
+the file paths src/parsing already expects (extract_raw for xlsx/xls/csv,
+extract_pdfs for pdf), then calls the same functions the pipeline end-to-
+end tests call (map_raw, assign_years_multi_sheet, compute_all,
+generate_risk_summary) in the same order. No thresholds, no ratio math, no
+mapping decisions live here, that would duplicate judgment that already
+lives in src/parsing, src/ratios, and src/flagging.
 
 Anything the pipeline couldn't resolve with confidence (unmapped labels,
 ambiguous note columns, sheets with no parseable year header, conflicting
-values for the same field/year across sheets) is returned in the response
-under needs_review rather than failing the request. The analyst still gets
-whatever the pipeline could work out; a v2 manual-review UI is what acts
-on needs_review, not this endpoint.
+values for the same field/year across sheets, PDF statement types not
+found in any uploaded file, PDF pages with no detectable table structure)
+is returned in the response under needs_review rather than failing the
+request. The analyst still gets whatever the pipeline could work out; a v2
+manual-review UI is what acts on needs_review, not this endpoint.
 """
 
 import os
@@ -29,6 +30,7 @@ from profiles import PROFILES, get_profile
 from src.api.auth import require_auth
 from src.flagging import generate_risk_summary
 from src.parsing.field_mapping import MappedSheet, map_raw
+from src.parsing.pdf_extract import extract_pdfs
 from src.parsing.raw_extract import RawSheet, extract_raw
 from src.parsing.year_assignment import CombinedAssignmentResult, assign_years_multi_sheet
 from src.ratios import compute_all
@@ -63,56 +65,93 @@ def list_profiles():
     ]
 
 
-def _extract_uploaded_files(file_payloads: list[tuple[str, bytes]]) -> dict[str, RawSheet]:
-    """Adapt uploaded file bytes to extract_raw, which reads from a filesystem path.
+_SUPPORTED_SUFFIXES = (".xlsx", ".xls", ".csv", ".pdf")
 
-    Each upload is spooled to a temp path carrying its original extension,
-    since extract_raw picks xlsx/xls/csv handling by suffix. This is upload
-    plumbing, not parsing logic, so it lives here rather than in
-    src/parsing.
+
+def _add_sheets(raw_sheets: dict[str, RawSheet], sheets: dict[str, RawSheet]) -> None:
+    for sheet_name, sheet in sheets.items():
+        if sheet_name in raw_sheets:
+            raise HTTPException(
+                400,
+                f"Duplicate sheet name '{sheet_name}' across uploaded files, "
+                "rename one of the sheets before uploading.",
+            )
+        raw_sheets[sheet_name] = sheet
+
+
+def _extract_uploaded_files(
+    file_payloads: list[tuple[str, bytes]],
+) -> tuple[dict[str, RawSheet], dict]:
+    """Adapt uploaded file bytes to extract_raw/extract_pdfs, which read from
+    filesystem paths. Each upload is spooled to a temp path carrying its
+    original extension, since both parsers pick their handling by suffix.
+    This is upload plumbing, not parsing logic, so it lives here rather
+    than in src/parsing.
+
+    PDFs are collected and handed to extract_pdfs() together rather than
+    one at a time, since the "separate file per statement" upload pattern
+    (one PDF for the Balance Sheet, another for the P&L) needs to see all
+    of them at once to merge statement pages found in different files.
+
+    Returns (raw_sheets, pdf_notes), where pdf_notes carries the two things
+    a plain file-type dispatch doesn't need to report: PDF statement types
+    that weren't found in any uploaded file, and PDF pages that were in a
+    statement's range but couldn't be turned into rows. Both flow into
+    needs_review rather than failing the request, same as everything else
+    the pipeline can't resolve with confidence.
     """
     raw_sheets: dict[str, RawSheet] = {}
+    pdf_tmp_paths: list[Path] = []
+    pdf_notes = {"statement_not_found": [], "unresolved_pages": []}
 
-    for filename, content in file_payloads:
-        suffix = Path(filename or "").suffix.lower()
-        if suffix not in (".xlsx", ".xls", ".csv"):
-            raise HTTPException(400, f"Unsupported file type '{suffix}' for '{filename}'")
+    try:
+        for filename, content in file_payloads:
+            suffix = Path(filename or "").suffix.lower()
+            if suffix not in _SUPPORTED_SUFFIXES:
+                raise HTTPException(400, f"Unsupported file type '{suffix}' for '{filename}'")
 
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(content)
-            tmp_path = Path(tmp.name)
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                tmp.write(content)
+                tmp_path = Path(tmp.name)
 
-        try:
-            sheets = extract_raw(tmp_path)
-        finally:
+            if suffix == ".pdf":
+                pdf_tmp_paths.append(tmp_path)
+                continue
+
+            try:
+                sheets = extract_raw(tmp_path)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+
+            if suffix == ".csv":
+                # extract_raw names a CSV's single sheet after the file's
+                # stem, which here is the temp file's random name, not the
+                # upload's. Rekey to the original filename so needs_review
+                # references something the analyst actually recognizes.
+                original_stem = Path(filename).stem
+                (_, only_sheet), = sheets.items()
+                only_sheet.sheet_name = original_stem
+                sheets = {original_stem: only_sheet}
+
+            _add_sheets(raw_sheets, sheets)
+
+        if pdf_tmp_paths:
+            pdf_result = extract_pdfs(pdf_tmp_paths)
+            _add_sheets(raw_sheets, pdf_result.sheets)
+            pdf_notes["statement_not_found"] = pdf_result.statement_not_found
+            pdf_notes["unresolved_pages"] = pdf_result.unresolved_pages
+    finally:
+        for tmp_path in pdf_tmp_paths:
             tmp_path.unlink(missing_ok=True)
 
-        if suffix == ".csv":
-            # extract_raw names a CSV's single sheet after the file's stem,
-            # which here is the temp file's random name, not the upload's.
-            # Rekey to the original filename so needs_review references
-            # something the analyst actually recognizes.
-            original_stem = Path(filename).stem
-            (_, only_sheet), = sheets.items()
-            only_sheet.sheet_name = original_stem
-            sheets = {original_stem: only_sheet}
-
-        for sheet_name, sheet in sheets.items():
-            if sheet_name in raw_sheets:
-                raise HTTPException(
-                    400,
-                    f"Duplicate sheet name '{sheet_name}' across uploaded files, "
-                    "rename one of the sheets before uploading.",
-                )
-            raw_sheets[sheet_name] = sheet
-
-    return raw_sheets
+    return raw_sheets, pdf_notes
 
 
 def _build_needs_review(
     mapped_sheets: dict[str, MappedSheet],
     raw_sheets: dict[str, RawSheet],
     combined: CombinedAssignmentResult,
+    pdf_notes: dict,
 ) -> dict:
     unmapped_labels = [
         {
@@ -143,6 +182,8 @@ def _build_needs_review(
         "flagged_note_columns": flagged_note_columns,
         "sheets_needing_manual_year_assignment": combined.sheets_needing_manual_year_assignment,
         "cross_sheet_conflicts": combined.conflicts,
+        "pdf_statements_not_found": pdf_notes["statement_not_found"],
+        "pdf_unresolved_pages": pdf_notes["unresolved_pages"],
     }
 
 
@@ -162,7 +203,7 @@ async def analyze(
         raise HTTPException(404, f"Unknown profile_id '{profile_id}'. Available: {list(PROFILES)}")
 
     file_payloads = [(upload.filename, await upload.read()) for upload in files]
-    raw_sheets = _extract_uploaded_files(file_payloads)
+    raw_sheets, pdf_notes = _extract_uploaded_files(file_payloads)
     mapped_sheets = map_raw(raw_sheets)
 
     resolved_company_name = company_name or profile["company_name"]
@@ -178,5 +219,5 @@ async def analyze(
         "company_name": resolved_company_name,
         "currency": currency,
         "risk_summary": risk_summary,
-        "needs_review": _build_needs_review(mapped_sheets, raw_sheets, combined),
+        "needs_review": _build_needs_review(mapped_sheets, raw_sheets, combined, pdf_notes),
     }

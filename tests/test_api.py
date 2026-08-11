@@ -89,6 +89,44 @@ def check_analyze_no_year_header_does_not_fail():
     print("POST /analyze no-year-header-does-not-fail check passed.")
 
 
+def check_analyze_pdf_upload():
+    files = [_upload_tuple(FIXTURES_DIR / "synthetic_combined_statements.pdf", "application/pdf")]
+    resp = client.post("/analyze", files=files, data={"profile_id": "sample_co"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    risk_summary = body["risk_summary"]
+    assert risk_summary is not None
+    assert risk_summary["latest_year"] == "FY24"
+    assert risk_summary["years_analyzed"] == ["FY23", "FY24"]
+    assert len(risk_summary["primary_risks"]) > 0
+
+    needs_review = body["needs_review"]
+    for key in ("pdf_statements_not_found", "pdf_unresolved_pages"):
+        assert key in needs_review
+    # All three statement types are in this one combined PDF.
+    assert needs_review["pdf_statements_not_found"] == []
+    assert needs_review["pdf_unresolved_pages"] == []
+
+    print("POST /analyze PDF upload full pipeline check passed.")
+
+
+def check_analyze_pdf_multi_file_merge_and_missing_statement():
+    files = [
+        _upload_tuple(FIXTURES_DIR / "synthetic_separate_balance_sheet.pdf", "application/pdf"),
+        _upload_tuple(FIXTURES_DIR / "synthetic_separate_profit_and_loss.pdf", "application/pdf"),
+    ]
+    resp = client.post("/analyze", files=files, data={"profile_id": "sample_co"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    assert body["risk_summary"] is not None
+    # No Cash Flow Statement in either file, must be noted, not a 500/400.
+    assert body["needs_review"]["pdf_statements_not_found"] == ["cash_flow"]
+
+    print("POST /analyze PDF multi-file merge + missing-statement check passed.")
+
+
 def check_unknown_profile_404():
     files = [_upload_tuple(FIXTURES_DIR / "synthetic_cash_flow.csv", "text/csv")]
     resp = client.post("/analyze", files=files, data={"profile_id": "does_not_exist"})
@@ -107,6 +145,8 @@ def main():
     check_list_profiles()
     check_analyze_full_pipeline()
     check_analyze_no_year_header_does_not_fail()
+    check_analyze_pdf_upload()
+    check_analyze_pdf_multi_file_merge_and_missing_statement()
     check_unknown_profile_404()
     check_unsupported_file_type_400()
     print("\nAll API checks passed.")

@@ -8,10 +8,19 @@ export default function NeedsReview({ needsReview }) {
     flagged_note_columns: flaggedNoteColumns,
     sheets_needing_manual_year_assignment: sheetsNeedingYears,
     cross_sheet_conflicts: crossSheetConflicts,
+    pdf_statements_not_found: pdfStatementsNotFound = [],
+    pdf_unresolved_pages: pdfUnresolvedPages = [],
   } = needsReview;
 
   const totalItems =
-    unmappedLabels.length + flaggedNoteColumns.length + sheetsNeedingYears.length + crossSheetConflicts.length;
+    unmappedLabels.length + flaggedNoteColumns.length + sheetsNeedingYears.length +
+    crossSheetConflicts.length + pdfStatementsNotFound.length + pdfUnresolvedPages.length;
+
+  const statementLabels = {
+    balance_sheet: "Balance Sheet",
+    profit_and_loss: "Statement of Profit and Loss",
+    cash_flow: "Cash Flow Statement",
+  };
 
   return (
     <div className="needs-review">
@@ -90,6 +99,47 @@ export default function NeedsReview({ needsReview }) {
               <li key={i}>{sheet}</li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {pdfStatementsNotFound.length > 0 && (
+        <div className="review-section">
+          <h3>PDF statements not found ({pdfStatementsNotFound.length})</h3>
+          <p>
+            None of the uploaded PDFs had a page matching these statement types, so they
+            weren't included in the analysis:
+          </p>
+          <ul>
+            {pdfStatementsNotFound.map((statementType, i) => (
+              <li key={i}>{statementLabels[statementType] || statementType}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {pdfUnresolvedPages.length > 0 && (
+        <div className="review-section">
+          <h3>PDF pages needing manual review ({pdfUnresolvedPages.length})</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Page</th>
+                <th>Statement</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pdfUnresolvedPages.map((item, i) => (
+                <tr key={i}>
+                  <td>{item.file}</td>
+                  <td>{item.page}</td>
+                  <td>{statementLabels[item.statement_type] || item.statement_type}</td>
+                  <td>{item.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

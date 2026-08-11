@@ -10,12 +10,12 @@ export default function FileUpload({ files, onChange, disabled }) {
   return (
     <div className="field">
       <span className="field-label">
-        Financial statements (.xlsx, .xls, .csv &mdash; upload multiple files for P&amp;L /
-        Balance Sheet / Cash Flow split across separate files)
+        Financial statements (.xlsx, .xls, .csv, .pdf &mdash; upload multiple files for P&amp;L /
+        Balance Sheet / Cash Flow split across separate files or pages)
       </span>
       <input
         type="file"
-        accept=".xlsx,.xls,.csv"
+        accept=".xlsx,.xls,.csv,.pdf"
         multiple
         onChange={handleFileInput}
         disabled={disabled}

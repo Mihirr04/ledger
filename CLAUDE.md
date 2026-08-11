@@ -37,8 +37,11 @@ data ever leaving the local machine or deployment.
 - `profiles/sample_co.py` — synthetic profile with invented covenant-style
   thresholds, used for tests, the API, and the frontend demo. Real profiles
   follow the same shape but stay local and gitignored (see `profiles/__init__.py`).
-- `src/parsing/` — raw extraction (xlsx/csv -> label/value pairs), label ->
-  schema field mapping (exact alias table + confidence-scored fuzzy fallback,
+- `src/parsing/` — raw extraction (xlsx/csv/text-based pdf -> label/value
+  pairs; `grid_extract.py` holds the numeric parsing and note-column
+  detection shared by the xlsx/csv path (`raw_extract.py`) and the pdf path
+  (`pdf_extract.py`), so neither duplicates the other), label -> schema
+  field mapping (exact alias table + confidence-scored fuzzy fallback,
   manual review below threshold), and fiscal-year assignment from parsed
   header text, feeding straight into `Financials`/`YearData`.
 - `src/api/` — thin FastAPI wrapper (`POST /analyze`, `GET /profiles`) plus
@@ -61,6 +64,14 @@ data ever leaving the local machine or deployment.
    shortcut but rejected: React makes this the SWE flagship project that fills
    the "no deployed backend service" gap. PostgreSQL for persistence, not yet built.
 5. **Scanned PDFs are v2.** v1 handles Excel/CSV and text-based PDFs only.
+   PDF statement pages (Balance Sheet, P&L, Cash Flow, with optional
+   "Consolidated"/"Standalone"/"Provisional" prefixes) are found by header
+   text, not assumed page position, so combined statement packs, statements
+   split across separate files, and signed audit reports with several pages
+   of front matter before the real statements all work the same way. A
+   statement whose table has no per-row ruling lines (multiple line items'
+   figures collapsed into one cell) is flagged under `needs_review` rather
+   than guessed at; a PyMuPDF-based fallback for that case is future scope.
 6. **Real deal data never leaves the deployment.** Resume bullets describe
    what was built, not what data was processed.
 
@@ -77,7 +88,13 @@ data ever leaving the local machine or deployment.
    color-coded flags, risk summary panel, read-only needs-review section.
 5. **Deployment** — DONE. Railway, both services behind a shared HTTP Basic
    auth gate.
-6. **Text-based PDF parsing** — pdfplumber for tables, PyMuPDF fallback. Not started.
+6. **Text-based PDF parsing** — DONE. pdfplumber for tables (ruled-line
+   strategy first, whitespace-alignment fallback). Statement pages found by
+   header text; front-matter and trailing notes sections excluded from
+   statement page ranges rather than assumed away by page position. Shares
+   numeric parsing and note-column detection with the Excel/CSV path via
+   `grid_extract.py`. A PyMuPDF-based fallback for statements with no
+   per-row ruling lines (see Known gaps) is not started.
 7. **PostgreSQL persistence** — store parsed financials, computed ratios, and
    analyst overrides per company. Enables historical view without extra work.
    Not started.
@@ -96,6 +113,12 @@ data ever leaving the local machine or deployment.
   not textbook conventions. `source: "convention"` marks which ones.
 - Cross-sheet field conflicts during year assignment are recorded but not
   surfaced anywhere in the frontend yet, only in the API response.
+- PDF statements with no per-row ruling lines (several line items' figures
+  collapsed into one multi-line table cell, seen on at least one real audit
+  PDF used for local validation) produce zero usable line items. Currently
+  flagged under `needs_review` (`pdf_unresolved_pages`) rather than guessed
+  at; a PyMuPDF-based fallback that can split merged cells is future scope,
+  not attempted in this pass to avoid overfitting to one document's layout.
 
 ## Style rules for this codebase
 

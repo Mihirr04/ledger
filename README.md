@@ -14,6 +14,8 @@ python3 tests/test_raw_extraction.py
 python3 tests/test_field_mapping.py
 python3 tests/test_year_assignment.py
 python3 tests/test_pipeline_end_to_end.py
+python3 tests/test_pdf_extraction.py
+python3 tests/test_pdf_pipeline_end_to_end.py
 python3 tests/test_api.py
 python3 tests/test_auth.py
 
@@ -37,13 +39,15 @@ Ledger/
 ├── CLAUDE.md                       # Full project context for Claude Code
 ├── README.md                       # This file
 ├── render.yaml                     # Render Blueprint: both services in one file
-├── requirements.txt                 # pandas, openpyxl, fastapi, uvicorn, python-multipart, httpx
+├── requirements.txt                 # pandas, openpyxl, pdfplumber, fastapi, uvicorn, python-multipart, httpx, reportlab
 ├── src/
 │   ├── schema.py                   # Financials + YearData dataclasses
 │   ├── ratios.py                   # Pure ratio computation
 │   ├── flagging.py                 # Threshold classification + risk summary
 │   ├── parsing/
-│   │   ├── raw_extract.py          # xlsx/csv -> (label, values) pairs, no mapping
+│   │   ├── grid_extract.py         # Shared grid logic: numeric parsing, note-column detection, row classification
+│   │   ├── raw_extract.py          # xlsx/csv -> grid -> (label, values) pairs, no mapping
+│   │   ├── pdf_extract.py          # text-based pdf -> statement pages -> grid -> (label, values) pairs
 │   │   ├── field_mapping.py        # label -> schema field, alias + fuzzy fallback
 │   │   └── year_assignment.py      # value column -> fiscal year -> Financials/YearData
 │   └── api/
@@ -55,9 +59,11 @@ Ledger/
 ├── tests/
 │   ├── test_end_to_end.py          # Ratio engine + flagging, hand-built Financials
 │   ├── test_raw_extraction.py      # Raw extraction layer, synthetic fixtures
+│   ├── test_pdf_extraction.py      # PDF extraction layer, synthetic fixtures
 │   ├── test_field_mapping.py       # Field mapping layer, synthetic fixtures
 │   ├── test_year_assignment.py     # Year header parsing + Financials assembly
-│   ├── test_pipeline_end_to_end.py # Full pipeline: files on disk -> risk summary
+│   ├── test_pipeline_end_to_end.py # Full pipeline: xlsx/csv files on disk -> risk summary
+│   ├── test_pdf_pipeline_end_to_end.py # Full pipeline: pdf files on disk -> risk summary
 │   ├── test_api.py                 # FastAPI wrapper, TestClient against fixtures
 │   ├── test_auth.py                # Auth gate: no-op by default, enforced when configured
 │   └── fixtures/                   # Synthetic statements (invented numbers, safe to commit)
@@ -187,17 +193,30 @@ plan, and known gaps.
 
 The pipeline (raw extraction -> field mapping -> year assignment -> ratios ->
 flagging) now runs end-to-end on synthetic data through a direct Python call
-(`test_pipeline_end_to_end.py`), a thin FastAPI wrapper (`src/api/main.py`,
-`test_api.py`), and a minimal React frontend (`frontend/`) exercised against
-that API locally. `POST /analyze` takes one or more uploaded xlsx/csv files
-plus a `profile_id` and returns the risk summary as JSON, with anything the
-pipeline couldn't resolve (unmapped labels, ambiguous note columns, sheets
-with no parseable year header, cross-sheet field conflicts) returned under
-`needs_review` instead of failing the request. `GET /profiles` lists
-available profiles for the picker. Both services sit behind a shared HTTP
-Basic auth gate (see Auth above), off by default locally, on when
-`LEDGER_USERNAME`/`LEDGER_PASSWORD` are set.
+(`test_pipeline_end_to_end.py`, `test_pdf_pipeline_end_to_end.py`), a thin
+FastAPI wrapper (`src/api/main.py`, `test_api.py`), and a minimal React
+frontend (`frontend/`) exercised against that API locally. `POST /analyze`
+takes one or more uploaded xlsx/csv/pdf files plus a `profile_id` and
+returns the risk summary as JSON, with anything the pipeline couldn't
+resolve (unmapped labels, ambiguous note columns, sheets with no parseable
+year header, cross-sheet field conflicts, PDF statement types not found in
+any uploaded file, PDF pages whose table structure couldn't be parsed into
+rows) returned under `needs_review` instead of failing the request.
+`GET /profiles` lists available profiles for the picker. Both services sit
+behind a shared HTTP Basic auth gate (see Auth above), off by default
+locally, on when `LEDGER_USERNAME`/`LEDGER_PASSWORD` are set.
+
+PDF parsing (`src/parsing/pdf_extract.py`) handles text-based PDFs only, no
+OCR/scanned support: statement pages (Balance Sheet, P&L, Cash Flow, with
+optional "Consolidated"/"Standalone"/"Provisional" prefixes) are found by
+header text rather than assumed page position, so combined statement packs,
+statements split across separate files, and signed audit reports with
+several pages of front matter before the real statements all work the same
+way. It shares its numeric parsing and note-column detection with the
+Excel/CSV path (`src/parsing/grid_extract.py`) rather than duplicating it.
 
 Next up: a manual-override UI that acts on `needs_review` (v1 shipped it
 read-only, fixes happen by correcting the source file and re-uploading),
-then text-based PDF parsing.
+and a PyMuPDF-based fallback for PDFs whose statement tables have no
+per-row ruling lines (currently flagged under `needs_review` rather than
+guessed at).

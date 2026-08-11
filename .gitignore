@@ -9,6 +9,7 @@ data/
 !tests/fixtures/*.xlsx
 !tests/fixtures/*.xls
 !tests/fixtures/*.csv
+!tests/fixtures/*.pdf
 
 # Real company profiles (actual covenant thresholds from actual term
 # sheets) never leave the local machine or deployment, and their filenames

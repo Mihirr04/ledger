@@ -18,7 +18,7 @@ import difflib
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .raw_extract import RawLineItem, RawSheet
+from .grid_extract import RawLineItem, RawSheet
 
 # Below this similarity score, a fuzzy candidate is not trusted enough to
 # auto-map. Chosen empirically: near-miss spellings/pluralization of a real

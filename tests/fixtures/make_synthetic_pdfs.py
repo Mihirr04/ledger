@@ -1,0 +1,275 @@
+"""
+Builds synthetic PDF test fixtures for the PDF extraction layer.
+
+All labels are typical Indian SME/mid-market financial statement wording;
+all numbers, company names, and auditor-report boilerplate are invented.
+Nothing here is real Nandan deal data. Run this script directly to
+(re)generate the fixture files checked into tests/fixtures.
+
+Three fixtures, each exercising one real-world structural pattern called
+out in the PDF parsing spec:
+
+- synthetic_combined_statements.pdf: Balance Sheet, P&L, and Cash Flow in
+  one file, in sequence, each with a "Consolidated"/"Standalone"/
+  "Provisional" prefix (case varied on purpose) to exercise prefix
+  handling and the header-to-next-header page ranging.
+- synthetic_separate_balance_sheet.pdf / synthetic_separate_profit_and_loss.pdf:
+  one statement per file, uploaded together, to exercise the
+  assign_years_multi_sheet merge path already proven for Excel/CSV.
+- synthetic_audited_with_front_matter.pdf: several pages of generic
+  auditor's-report boilerplate before the real statement pages, then a
+  trailing "Notes forming part of the financial statements" page, to
+  exercise both front-matter skipping and the notes-section boundary that
+  keeps a trailing notes section out of the last statement's range.
+
+Tables use reportlab's grid line style so pdfplumber's default ruled-line
+table strategy finds them reliably, matching how signed/audited statement
+PDFs are typically laid out.
+"""
+
+from pathlib import Path
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+FIXTURES_DIR = Path(__file__).parent
+STYLES = getSampleStyleSheet()
+
+_TABLE_STYLE = TableStyle([
+    ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
+    ("FONTSIZE", (0, 0), (-1, -1), 9),
+    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+])
+
+
+def _heading(text: str) -> Paragraph:
+    return Paragraph(text, STYLES["Heading3"])
+
+
+def _subtitle(text: str) -> Paragraph:
+    return Paragraph(text, STYLES["Normal"])
+
+
+def _body(text: str) -> Paragraph:
+    return Paragraph(text, STYLES["Normal"])
+
+
+def _statement_flowables(header: str, subtitle: str, rows: list[list[str]]) -> list:
+    return [
+        _heading(header),
+        _subtitle(subtitle),
+        Spacer(1, 8),
+        Table(rows, style=_TABLE_STYLE, hAlign="LEFT"),
+    ]
+
+
+# --- Fixture 1: combined statements, one file, in sequence -----------------
+
+_COMBINED_BS_ROWS = [
+    ["Particulars", "Note No.", "As at 31 Mar 2024", "As at 31 Mar 2023"],
+    ["Share Capital", "2", "60,00,000", "60,00,000"],
+    ["Reserves and Surplus", "", "2,50,00,000", "2,10,00,000"],
+    ["Long Term Borrowings", "10", "1,90,00,000", "1,50,00,000"],
+    ["Short Term Borrowings", "11", "1,05,00,000", "85,00,000"],
+    ["Trade Payables", "12", "1,20,00,000", "1,00,00,000"],
+    ["Fixed Assets", "14", "2,80,00,000", "2,40,00,000"],
+    ["Inventories", "15", "1,70,00,000", "1,20,00,000"],
+    ["Trade Receivables", "16", "1,25,00,000", "90,00,000"],
+    ["Cash and Cash Equivalents", "17", "28,00,000", "9,00,000"],
+    ["Total Assets", "", "7,50,00,000", "6,20,00,000"],
+]
+
+_COMBINED_PNL_ROWS = [
+    ["Particulars", "Note No.", "FY 2023-24", "FY 2022-23"],
+    ["Revenue from Operations", "3", "15,00,00,000", "12,50,00,000"],
+    ["Cost of Materials Consumed", "5", "9,00,00,000", "7,50,00,000"],
+    ["Employee Benefit Expense", "6", "1,80,00,000", "1,60,00,000"],
+    ["Other Expenses", "7", "1,10,00,000", "95,00,000"],
+    ["EBITDA", "", "2,10,00,000", "1,80,00,000"],
+    ["Depreciation and Amortisation Expense", "8", "40,00,000", "35,00,000"],
+    ["Finance Costs", "9", "55,00,000", "48,00,000"],
+    ["Profit Before Tax", "", "1,15,00,000", "97,00,000"],
+    ["Tax Expense", "", "30,00,000", "25,00,000"],
+    ["Profit for the Year", "", "85,00,000", "72,00,000"],
+]
+
+_COMBINED_CF_ROWS = [
+    ["Particulars", "FY 2023-24"],
+    ["Cash from Operations", "65,00,000"],
+    ["Cash from Investing Activities", "(80,00,000)"],
+    ["Cash from Financing Activities", "50,00,000"],
+    ["Scheduled Principal Repayment", "20,00,000"],
+    ["Net Increase in Cash", "35,00,000"],
+]
+
+
+def build_combined_statements():
+    path = FIXTURES_DIR / "synthetic_combined_statements.pdf"
+    doc = SimpleDocTemplate(str(path), pagesize=A4)
+    story = []
+    story += _statement_flowables(
+        "Consolidated Balance Sheet", "as at 31 March 2024", _COMBINED_BS_ROWS
+    )
+    story.append(PageBreak())
+    story += _statement_flowables(
+        "Standalone Statement of Profit and Loss", "for the year ended 31 March 2024", _COMBINED_PNL_ROWS
+    )
+    story.append(PageBreak())
+    story += _statement_flowables(
+        "Provisional Cash Flow Statement", "for the year ended 31 March 2024", _COMBINED_CF_ROWS
+    )
+    doc.build(story)
+    print(f"Wrote {path}")
+
+
+# --- Fixture 2: separate files per statement --------------------------------
+
+_SEPARATE_BS_ROWS = [
+    ["Particulars", "Note No.", "As at 31 Mar 2024", "As at 31 Mar 2023"],
+    ["Trade Receivables", "6", "45,00,000", "38,00,000"],
+    ["Inventories", "7", "60,00,000", "50,00,000"],
+    ["Cash and Cash Equivalents", "8", "12,00,000", "8,00,000"],
+    ["Trade Payables", "9", "40,00,000", "34,00,000"],
+    ["Long Term Borrowings", "10", "70,00,000", "60,00,000"],
+    ["Short Term Borrowings", "11", "25,00,000", "20,00,000"],
+    ["Fixed Assets", "12", "95,00,000", "85,00,000"],
+    ["Total Assets", "", "2,25,00,000", "1,90,00,000"],
+]
+
+_SEPARATE_PNL_ROWS = [
+    ["Particulars", "Note No.", "FY 2023-24", "FY 2022-23"],
+    ["Revenue from Operations", "2", "3,20,00,000", "2,80,00,000"],
+    ["Cost of Materials Consumed", "3", "1,90,00,000", "1,65,00,000"],
+    ["EBITDA", "", "45,00,000", "38,00,000"],
+    ["Depreciation and Amortisation Expense", "4", "12,00,000", "10,00,000"],
+    ["Finance Costs", "5", "14,00,000", "12,00,000"],
+    ["Profit for the Year", "", "15,00,000", "12,00,000"],
+]
+
+
+def build_separate_statements():
+    bs_path = FIXTURES_DIR / "synthetic_separate_balance_sheet.pdf"
+    doc = SimpleDocTemplate(str(bs_path), pagesize=A4)
+    doc.build(_statement_flowables("Balance Sheet", "as at 31 March 2024", _SEPARATE_BS_ROWS))
+    print(f"Wrote {bs_path}")
+
+    pnl_path = FIXTURES_DIR / "synthetic_separate_profit_and_loss.pdf"
+    doc = SimpleDocTemplate(str(pnl_path), pagesize=A4)
+    doc.build(_statement_flowables(
+        "Statement of Profit and Loss", "for the year ended 31 March 2024", _SEPARATE_PNL_ROWS
+    ))
+    print(f"Wrote {pnl_path}")
+
+
+# --- Fixture 3: audited financials with front matter + trailing notes ------
+
+_AUDIT_REPORT_BOILERPLATE = [
+    ("Independent Auditor's Report", (
+        "To the Members of Test Manufacturing Co. Report on the Audit of the "
+        "Standalone Financial Statements. We have audited the accompanying "
+        "standalone financial statements of the Company, which comprise the "
+        "balance sheet as at 31 March 2024, the statement of profit and loss, "
+        "and the cash flow statement for the year then ended, and notes to "
+        "the financial statements, including a summary of significant "
+        "accounting policies and other explanatory information."
+    )),
+    ("Opinion", (
+        "In our opinion and to the best of our information and according to "
+        "the explanations given to us, the aforesaid financial statements "
+        "give a true and fair view in conformity with the accounting "
+        "principles generally accepted in India."
+    )),
+]
+
+_DIRECTORS_STATEMENT_BOILERPLATE = [
+    ("Basis for Opinion", (
+        "We conducted our audit in accordance with the Standards on Auditing "
+        "specified under the Act. Our responsibilities under those standards "
+        "are further described in the Auditor's Responsibilities section of "
+        "our report. We are independent of the Company in accordance with "
+        "the Code of Ethics."
+    )),
+    ("Management's Responsibility for the Financial Statements", (
+        "The Company's Board of Directors is responsible for the matters "
+        "stated in Section 134(5) of the Act with respect to the preparation "
+        "of these financial statements that give a true and fair view of the "
+        "financial position, financial performance, and cash flows of the "
+        "Company."
+    )),
+]
+
+_FRONT_MATTER_BS_ROWS = [
+    ["Particulars", "Note No.", "As at 31 Mar 2024", "As at 31 Mar 2023"],
+    ["Share Capital", "2", "40,00,000", "40,00,000"],
+    ["Reserves and Surplus", "", "1,60,00,000", "1,35,00,000"],
+    ["Long Term Borrowings", "8", "1,10,00,000", "95,00,000"],
+    ["Trade Payables", "9", "75,00,000", "62,00,000"],
+    ["Fixed Assets", "11", "1,90,00,000", "1,65,00,000"],
+    ["Inventories", "12", "95,00,000", "78,00,000"],
+    ["Trade Receivables", "13", "70,00,000", "55,00,000"],
+    ["Cash and Cash Equivalents", "14", "15,00,000", "6,00,000"],
+    ["Total Assets", "", "4,15,00,000", "3,50,00,000"],
+]
+
+_FRONT_MATTER_PNL_ROWS = [
+    ["Particulars", "Note No.", "FY 2023-24", "FY 2022-23"],
+    ["Revenue from Operations", "3", "8,60,00,000", "7,20,00,000"],
+    ["Cost of Materials Consumed", "5", "5,10,00,000", "4,30,00,000"],
+    ["EBITDA", "", "1,05,00,000", "88,00,000"],
+    ["Depreciation and Amortisation Expense", "6", "22,00,000", "19,00,000"],
+    ["Finance Costs", "7", "28,00,000", "24,00,000"],
+    ["Profit for the Year", "", "38,00,000", "30,00,000"],
+]
+
+# A fixed-asset schedule, the kind of table that lives in the notes
+# section. Deliberately includes a "Total" row with a large comma-grouped
+# number so a bug that let this page bleed into the P&L range would be
+# caught by an assertion, not just silently pass.
+_NOTES_SCHEDULE_ROWS = [
+    ["Particulars", "Gross Block", "Depreciation", "Net Block"],
+    ["Plant and Machinery", "1,20,00,000", "35,00,000", "85,00,000"],
+    ["Office Equipment", "18,00,000", "9,00,000", "9,00,000"],
+    ["Total", "1,38,00,000", "44,00,000", "94,00,000"],
+]
+
+
+def build_audited_with_front_matter():
+    path = FIXTURES_DIR / "synthetic_audited_with_front_matter.pdf"
+    doc = SimpleDocTemplate(str(path), pagesize=A4)
+    story = []
+
+    for title, paragraph in _AUDIT_REPORT_BOILERPLATE:
+        story.append(_heading(title))
+        story.append(_body(paragraph))
+        story.append(Spacer(1, 12))
+    story.append(PageBreak())
+
+    for title, paragraph in _DIRECTORS_STATEMENT_BOILERPLATE:
+        story.append(_heading(title))
+        story.append(_body(paragraph))
+        story.append(Spacer(1, 12))
+    story.append(PageBreak())
+
+    story += _statement_flowables("Balance Sheet", "as at 31 March 2024", _FRONT_MATTER_BS_ROWS)
+    story.append(PageBreak())
+
+    story += _statement_flowables(
+        "Statement of Profit and Loss", "for the year ended 31 March 2024", _FRONT_MATTER_PNL_ROWS
+    )
+    story.append(PageBreak())
+
+    story.append(_heading("Notes forming part of the financial statements"))
+    story.append(_subtitle("Note 11: Fixed Assets"))
+    story.append(Spacer(1, 8))
+    story.append(Table(_NOTES_SCHEDULE_ROWS, style=_TABLE_STYLE, hAlign="LEFT"))
+
+    doc.build(story)
+    print(f"Wrote {path}")
+
+
+if __name__ == "__main__":
+    build_combined_statements()
+    build_separate_statements()
+    build_audited_with_front_matter()
