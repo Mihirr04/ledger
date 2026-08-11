@@ -1,0 +1,49 @@
+# Real deal data — never commit
+data/
+*.xlsx
+*.xls
+*.csv
+*.pdf
+
+# Synthetic test fixtures are invented data, safe to commit
+!tests/fixtures/*.xlsx
+!tests/fixtures/*.xls
+!tests/fixtures/*.csv
+
+# Real company profiles (actual covenant thresholds from actual term
+# sheets) never leave the local machine or deployment, and their filenames
+# never get typed into a tracked file either. Every profiles/*.py is
+# ignored except the two placeholders explicitly un-ignored below.
+profiles/*.py
+!profiles/__init__.py
+!profiles/sample_co.py
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node / frontend
+node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Env (credentials, API base URLs pointing at real deployments, etc.
+# .env.development is the exception: it only holds the local dev API URL,
+# not a secret, and is deliberately tracked)
+.env
+.env.local
+.env.production
+.env*.local
