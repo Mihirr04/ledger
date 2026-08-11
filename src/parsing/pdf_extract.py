@@ -27,6 +27,28 @@ row-classification and note-column logic raw_extract.py uses for Excel/CSV.
 That call is where numeric parsing and the (label, values) row shape come
 from; this module's only job is deciding which pages belong to which
 statement and turning them into a grid.
+
+Real audited statements frequently have no per-row ruling lines at all
+(confirmed against an actual Nandan target's financials, not a hypothetical
+edge case): pdfplumber's line-based table detection then either finds
+nothing, or worse, finds a degenerate table that merges several line
+items' figures into one shared multi-line cell. Three extraction
+strategies are tried per page -- ruled-line table detection, whitespace-
+aligned table detection, and coordinate-based word clustering, which
+rebuilds the grid from each word's (x, y) position rather than relying on
+pdfplumber's own table-structure inference -- and all three are scored by
+actually running their output through
+grid_extract.extract_sheet_with_note_detection and counting how many real
+values survived, rather than just checking a strategy returned something
+non-empty: a "found" table can still be structurally useless (values
+collapsed into one shared cell), or worse, quietly plausible but wrong
+(observed on a real page: whitespace-aligned detection produced a clean-
+looking row shape while actually capturing a note-reference number as if
+it were the line item's value). See _extract_page_rows for exactly how
+that scoring and the margin required to prefer one strategy over another
+work. Only if every strategy scores zero does the page get flagged under
+pdf_unresolved_pages, the same safety net as before, just with two more
+attempts ahead of it.
 """
 
 import re
@@ -153,24 +175,284 @@ def _find_boundaries(pdf: "pdfplumber.PDF", file_index: int) -> list[_Boundary]:
     return boundaries
 
 
-def _extract_page_table(page: "pdfplumber.page.Page") -> Optional[list[list]]:
-    """Best-effort table extraction for one page: ruled lines first, then
-    whitespace/text alignment for statements with no visible borders.
-    Returns None if neither strategy finds a table, the page is then
-    flagged for manual review rather than guessed at.
+# --- Coordinate-based fallback for tables with no per-row ruling lines ----
+#
+# Gap (points) below which two adjacent words are glued into one token with
+# no separator. pdfplumber occasionally splits a single number into two
+# word objects at a font/kerning boundary (e.g. "1" and ".00", touching or
+# ~0pt apart); rejoining them without a space is what keeps them parseable
+# as one number instead of two.
+_TOKEN_GLUE_GAP = 1.0
+# Gap (points) above which two words belong to different table cells
+# rather than being two words of the same label or two fragments of one
+# number, used for a first, purely local pass that joins each row's words
+# into segments before any cross-row column logic runs. Calibrated against
+# two real documents: normal within-label word spacing measured 2-3pt on
+# both; the tightest real column gap measured was 12pt (a long number
+# crowding a narrow, but real, gutter on one row of one fixture), and a
+# real audited statement with generous spacing measured 60pt+. 6pt sits
+# comfortably below the tightest real column gap seen and comfortably
+# above the widest intra-label gap seen. A wider threshold (15pt) was
+# tried first and rejected: it let that 12pt column gap through, silently
+# merging two fiscal years' values into one cell.
+_COLUMN_SPLIT_GAP = 6.0
+# y-coordinate (points) tolerance for treating two words as being on the
+# same visual row, allowing for the small sub-point variation between
+# words actually rendered on one line.
+_ROW_Y_TOLERANCE = 3.0
+
+
+def _cluster_1d(values: list[float], tolerance: float) -> list[list[float]]:
+    """Max-spread-bounded clustering: a value joins the current cluster
+    only if doing so keeps the cluster's full width (max - min) within
+    tolerance; otherwise it starts a new one.
+
+    Deliberately not single-linkage (chain to the nearest neighbor only):
+    that lets a cluster drift arbitrarily far by accumulating a run of
+    merely-close consecutive points, none more than `tolerance` from the
+    last, but the first and last far more than `tolerance` apart. Bounding
+    the whole cluster's width keeps every member within tolerance of every
+    other member, not just its immediate neighbor.
     """
-    table = page.extract_table()
-    if table:
-        return table
+    if not values:
+        return []
+    ordered = sorted(values)
+    clusters = [[ordered[0]]]
+    for v in ordered[1:]:
+        if v - clusters[-1][0] <= tolerance:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    return clusters
 
-    table = page.extract_table(table_settings={
-        "vertical_strategy": "text",
-        "horizontal_strategy": "text",
-    })
-    if table:
-        return table
 
-    return None
+def _group_words_into_rows(words: list[dict]) -> list[list[dict]]:
+    """Cluster words into visual rows by y-coordinate (top)."""
+    ordered = sorted(words, key=lambda w: w["top"])
+    rows: list[list[dict]] = []
+    for w in ordered:
+        if rows and w["top"] - rows[-1][-1]["top"] <= _ROW_Y_TOLERANCE:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+    return rows
+
+
+@dataclass
+class _Segment:
+    text: str
+    x0: float
+    x1: float
+
+
+def _split_row_into_segments(row_words: list[dict]) -> list[_Segment]:
+    """Split one row's words into segments (candidate grid cells) by
+    horizontal gap: a gap under _TOKEN_GLUE_GAP glues two word-fragments of
+    the same number with no separator, a gap under _COLUMN_SPLIT_GAP keeps
+    two words of the same label together (joined with a space), anything
+    wider starts a new segment.
+    """
+    ordered = sorted(row_words, key=lambda w: w["x0"])
+    segments: list[_Segment] = []
+    for w in ordered:
+        if segments:
+            gap = w["x0"] - segments[-1].x1
+            if gap <= _COLUMN_SPLIT_GAP:
+                sep = "" if gap <= _TOKEN_GLUE_GAP else " "
+                segments[-1].text += sep + w["text"]
+                segments[-1].x1 = w["x1"]
+                continue
+        segments.append(_Segment(text=w["text"], x0=w["x0"], x1=w["x1"]))
+    return segments
+
+
+# Tolerance for recognizing that two *segments* (not raw words) from
+# different rows start or end the same column. A genuine column's edge
+# repeats near-identically row to row (measured: sub-point variation), and
+# a segment is already a whole label or a whole number rather than one
+# short word, so there's far less room left for two different segments to
+# land this close by pure chance the way individual label words did (see
+# the module docstring and _extract_page_rows for that failure mode, which
+# splitting into segments before this step is what avoids).
+_SEGMENT_ANCHOR_TOLERANCE = 3.0
+# A candidate cluster only becomes a recognized column boundary if it
+# recurs across at least this fraction of the page's rows. A genuine
+# column (Particulars, Notes, each fiscal year) appears in nearly every
+# row.
+_MIN_COLUMN_ANCHOR_FRACTION = 0.5
+
+
+def _discover_anchors_from_positions(per_row_positions: list[list[float]], min_rows: int) -> list[float]:
+    """Cluster one edge's positions (all segment starts, or all segment
+    ends) across every row and keep only clusters that recur on at least
+    min_rows distinct rows.
+    """
+    all_positions = sorted(x for positions in per_row_positions for x in positions)
+    raw_clusters = _cluster_1d(all_positions, _SEGMENT_ANCHOR_TOLERANCE)
+
+    anchors = []
+    for cluster in raw_clusters:
+        low, high = min(cluster), max(cluster)
+        rows_hit = sum(1 for positions in per_row_positions if any(low <= x <= high for x in positions))
+        if rows_hit >= min_rows:
+            anchors.append(sum(cluster) / len(cluster))
+    return anchors
+
+
+def _discover_column_anchors(row_segments: list[list[_Segment]]) -> list[float]:
+    """Find x-positions that recur across enough distinct rows to be a
+    real column boundary, using each row's already-locally-joined segments
+    (see _split_row_into_segments) rather than individual words.
+
+    Both the start (x0) and end (x1) of each segment are searched
+    separately, then merged: a label column is reliably left-aligned (same
+    x0 every row), but a real accounting statement's numeric columns are
+    frequently right-aligned instead (confirmed on an actual Nandan
+    target's financials), where a 3-digit and a 7-digit figure share the
+    same x1 but start at very different x0. Using only x0 would miss those
+    columns' anchor entirely.
+
+    The recurrence fraction is measured against rows with 2+ segments
+    only, not every visual row on the page. A real page mixes table rows
+    with title/subtitle/CIN-line/header text that happens to land in the
+    same y-clustering pass but can only ever contribute one segment each
+    (there's nothing to split), so counting them in the denominator
+    understates how often a real column actually recurs across the rows
+    that could show it at all: measured on a real fixture, a genuine note
+    column hit 22 of 24 multi-segment rows (92%) but only 22 of 48 total
+    visual rows (46%), enough to wrongly fail a threshold measured against
+    every row on the page.
+    """
+    data_rows = [segments for segments in row_segments if len(segments) >= 2]
+    min_rows = max(2, round(_MIN_COLUMN_ANCHOR_FRACTION * len(data_rows)))
+    left = _discover_anchors_from_positions(
+        [sorted(seg.x0 for seg in segments) for segments in data_rows], min_rows
+    )
+    right = _discover_anchors_from_positions(
+        [sorted(seg.x1 for seg in segments) for segments in data_rows], min_rows
+    )
+
+    merged = sorted(left + right)
+    anchors: list[float] = []
+    for x in merged:
+        if anchors and x - anchors[-1] <= _SEGMENT_ANCHOR_TOLERANCE:
+            anchors[-1] = (anchors[-1] + x) / 2  # same column found from both edges, collapse to one
+        else:
+            anchors.append(x)
+    return anchors
+
+
+def _assign_segments_to_columns(segments: list[_Segment], anchors: list[float]) -> list[Optional[str]]:
+    """Bucket one row's segments by whichever column anchor is closest to
+    either edge of the segment, so a row missing one cell (e.g. a "Total"
+    line with no note number) still lines its other values up under the
+    right column instead of shifting them left.
+    """
+    cells: list[Optional[str]] = [None] * len(anchors)
+    for seg in segments:
+        col_idx = min(
+            range(len(anchors)),
+            key=lambda i: min(abs(anchors[i] - seg.x0), abs(anchors[i] - seg.x1)),
+        )
+        if cells[col_idx] is None:
+            cells[col_idx] = seg.text
+    return cells
+
+
+def _extract_rows_by_coordinates(page: "pdfplumber.page.Page") -> Optional[list[list]]:
+    """Rebuild a grid from word coordinates for a statement table with no
+    per-row ruling lines, instead of relying on pdfplumber's own
+    line/whitespace table-structure inference.
+
+    Real Schedule III-style statements without ruling lines still place
+    each column (Particulars, Notes, each fiscal year's values) at a
+    consistent position row after row, even though nothing is drawn to
+    mark the boundary. This clusters words into rows by y-position, joins
+    each row's words into segments by local gap (a multi-word label
+    becomes one segment, not several), discovers the page's recurring
+    column positions from those segments, then buckets each row's segments
+    by the nearest one, so a row missing one cell still lines its other
+    values up under the right column instead of shifting them left.
+
+    Returns None if fewer than two column positions were found at all
+    (a single column can't hold both a label and a value), the same
+    "nothing usable" signal _extract_page_rows treats as this strategy
+    failing outright.
+    """
+    words = page.extract_words()
+    if not words:
+        return None
+
+    rows = _group_words_into_rows(words)
+    row_segments = [_split_row_into_segments(row) for row in rows]
+
+    anchors = _discover_column_anchors(row_segments)
+    if len(anchors) < 2:
+        return None
+
+    return [_assign_segments_to_columns(segments, anchors) for segments in row_segments]
+
+
+# A later strategy must score at least this many times higher than the
+# current best to replace it (see the margin explanation in
+# _extract_page_rows's docstring). 1.2 was picked by checking it against
+# every margin observed so far: it rejects a one-value accidental edge
+# (21 vs 20, a 1.05x margin) while still accepting every real rescue (a
+# ruled-line strategy that found ~0 usable values losing to one that found
+# dozens, margins of 2x or more in every such case measured).
+_SCORE_MARGIN = 1.2
+
+
+def _extract_page_rows(page: "pdfplumber.page.Page", label: str) -> tuple[Optional[list[list]], str]:
+    """Try three strategies for getting usable (label, values) rows from one
+    page — ruled-line table, whitespace-aligned table, coordinate-based
+    word clustering — and keep whichever recovers the most real data.
+
+    All three are tried and scored rather than stopping at the first one
+    that produces *something*, because "produced at least one row" isn't
+    enough of a bar: on a real unruled statement, whitespace-aligned table
+    detection reliably finds rows shaped like (label, values), but was
+    observed (against an actual Nandan target's financials used for local
+    validation only) silently capturing just the tiny note-reference number
+    as if it were the line item's value and truncating multi-word labels
+    ("Reserves and su" / "rplus" landing in different cells), while
+    coordinate-based clustering on the same page recovered the full label
+    and every value column. A candidate is scored by the total count of
+    values across all its line items, a direct measure of how much of the
+    real grid survived.
+
+    A later candidate only replaces the current best if it scores at least
+    _SCORE_MARGIN times higher, not merely higher: a raw ">" comparison was
+    tried first and rejected, because whitespace-aligned table detection
+    can misparse one stray subtitle line (e.g. "for the year ended 31
+    March 2024") into an extra bogus one-value "row", and that single
+    accidental value was enough to edge out a ruled-line or coordinate-
+    based result that was otherwise strictly better (fully correct labels,
+    same real values) on a page where ruled lines worked fine and
+    shouldn't have been overridden at all. Requiring a real margin means
+    only a substantially more complete result (recovering whole missing
+    columns, the kind of gap this fallback chain exists for) can override
+    an earlier strategy, not one incidental extra value.
+    """
+    candidates = [
+        ("ruled_lines", page.extract_table),
+        ("whitespace_aligned", lambda: page.extract_table(table_settings={
+            "vertical_strategy": "text",
+            "horizontal_strategy": "text",
+        })),
+        ("coordinate_clustering", lambda: _extract_rows_by_coordinates(page)),
+    ]
+    best_rows, best_strategy, best_score = None, "none", 0
+    for strategy_name, extractor in candidates:
+        rows = extractor()
+        if not rows:
+            continue
+        df = pd.DataFrame(rows, dtype=object)
+        sheet = extract_sheet_with_note_detection(df, label)
+        score = sum(len(item.values) for item in sheet.line_items)
+        if score > best_score * _SCORE_MARGIN:
+            best_rows, best_strategy, best_score = rows, strategy_name, score
+    return best_rows, best_strategy
 
 
 @dataclass
@@ -217,20 +499,24 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
 
                 for page_index in range(range_start, range_end + 1):
                     page = pdf.pages[page_index]
-                    table = _extract_page_table(page)
-                    if table is None:
+                    label = STATEMENT_LABELS[boundary.kind]
+                    rows, _strategy = _extract_page_rows(page, label)
+                    if rows is None:
                         unresolved_pages.append({
                             "file": path.name,
                             "page": page_index + 1,
                             "statement_type": boundary.kind,
                             "reason": (
-                                "No table structure could be detected on this page "
-                                "(neither ruled lines nor whitespace-aligned columns). "
-                                "Data on this page was not extracted, check it manually."
+                                "No usable rows could be extracted from this page: "
+                                "ruled-line table detection, whitespace-aligned table "
+                                "detection, and coordinate-based word clustering all "
+                                "failed to produce a table with at least one row split "
+                                "into a label and one or more values. Check this page "
+                                "manually."
                             ),
                         })
                         continue
-                    rows_by_statement[boundary.kind].extend(table)
+                    rows_by_statement[boundary.kind].extend(rows)
                     contributing_pages[boundary.kind].append({"file": path.name, "page": page_index + 1})
 
     sheets: dict[str, RawSheet] = {}

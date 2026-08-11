@@ -6,7 +6,7 @@ all numbers, company names, and auditor-report boilerplate are invented.
 Nothing here is real Nandan deal data. Run this script directly to
 (re)generate the fixture files checked into tests/fixtures.
 
-Three fixtures, each exercising one real-world structural pattern called
+Four fixtures, each exercising one real-world structural pattern called
 out in the PDF parsing spec:
 
 - synthetic_combined_statements.pdf: Balance Sheet, P&L, and Cash Flow in
@@ -21,10 +21,24 @@ out in the PDF parsing spec:
   trailing "Notes forming part of the financial statements" page, to
   exercise both front-matter skipping and the notes-section boundary that
   keeps a trailing notes section out of the last statement's range.
+- synthetic_unruled_balance_sheet.pdf: a Balance Sheet with no table
+  borders at all, drawn with absolute-positioned text (reportlab's raw
+  canvas API, not the Table flowable), Particulars left-aligned and every
+  numeric column right-aligned, with a blank note on two rows (a missing
+  cell, not just a missing ruling line). pdfplumber's ruled-line table
+  detection finds no structure at all on this layout; its own whitespace-
+  based detection was observed (against an actual Nandan target's
+  financials, used for local validation only) producing rows with
+  truncated labels and a silently dropped value column on a similarly
+  unruled real page. tests/test_pdf_extraction.py exercises
+  src/parsing/pdf_extract.py's coordinate-based fallback (extract page
+  words by position, cluster into rows, then into columns by their
+  recurring x-position) directly against this fixture.
 
-Tables use reportlab's grid line style so pdfplumber's default ruled-line
-table strategy finds them reliably, matching how signed/audited statement
-PDFs are typically laid out.
+The first three tables use reportlab's grid line style so pdfplumber's
+default ruled-line table strategy finds them reliably, matching how
+signed/audited statement PDFs are typically laid out. The fourth
+deliberately has no lines at all, see above.
 """
 
 from pathlib import Path
@@ -32,6 +46,7 @@ from pathlib import Path
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.pdfgen import canvas
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 FIXTURES_DIR = Path(__file__).parent
@@ -269,7 +284,87 @@ def build_audited_with_front_matter():
     print(f"Wrote {path}")
 
 
+# --- Fixture 4: unruled table, no lines at all --------------------------
+
+# (label, note, value FY24, value FY23). A blank note on "Reserves and
+# Surplus"/both "Total" rows exercises a row missing a cell: the
+# coordinate fallback has to still line the remaining values up under the
+# right column by position, not by ordinal count. "Total Equity and
+# Liabilities" and "Total Assets" carry the widest numbers on the page,
+# on purpose, the same kind of long right-aligned figure that crowded a
+# column gutter on a real fixture during development.
+_UNRULED_BS_ROWS = [
+    ("Share Capital", "2", "50,00,000", "50,00,000"),
+    ("Reserves and Surplus", "", "3,10,00,000", "2,60,00,000"),
+    ("Long-Term Borrowings", "8", "1,75,00,000", "1,40,00,000"),
+    ("Short-Term Borrowings", "9", "95,00,000", "80,00,000"),
+    ("Trade Payables", "10", "1,15,00,000", "95,00,000"),
+    ("Other Current Liabilities", "11", "28,00,000", "-"),
+    ("Total Equity and Liabilities", "", "7,73,00,000", "6,25,00,000"),
+    ("Fixed Assets", "13", "3,05,00,000", "2,65,00,000"),
+    ("Non-Current Investments", "14", "42,00,000", "35,00,000"),
+    ("Inventories", "15", "1,68,00,000", "1,20,00,000"),
+    ("Trade Receivables", "16", "1,35,00,000", "98,00,000"),
+    ("Cash and Cash Equivalents", "17", "23,00,000", "7,00,000"),
+    ("Total Assets", "", "7,73,00,000", "6,25,00,000"),
+]
+
+# Deliberately tight rather than generously spaced. A first attempt at
+# this fixture used wide gutters (300/430/510) and pdfplumber's own
+# whitespace-based table detection handled it correctly without any real
+# ambiguity, meaning the fixture never exercised the coordinate fallback
+# specifically, only the fact that *some* strategy resolves an unruled
+# table. Narrowing the gutters closer to what actually broke on a real
+# document during development (a long right-aligned figure crowding the
+# column before it) at least ties whitespace-based detection rather than
+# clearly beating it. tests/test_pdf_extraction.py calls the coordinate
+# fallback directly against this fixture rather than only through the
+# strategy chain, since which of the two tied strategies the chain picks
+# isn't itself meaningful, correctness of the fallback's own output is
+# what this fixture is for.
+_LABEL_X = 72
+_NOTE_X = 250
+_VALUE1_RIGHT_X = 340
+_VALUE2_RIGHT_X = 410
+
+
+def build_unruled_balance_sheet():
+    path = FIXTURES_DIR / "synthetic_unruled_balance_sheet.pdf"
+    c = canvas.Canvas(str(path), pagesize=A4)
+    _, height = A4
+    y = height - 72
+
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(_LABEL_X, y, "Balance Sheet")
+    y -= 18
+    c.setFont("Helvetica", 9)
+    c.drawString(_LABEL_X, y, "as at 31 March 2024")
+    y -= 24
+
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(_LABEL_X, y, "Particulars")
+    c.drawString(_NOTE_X, y, "Notes")
+    c.drawRightString(_VALUE1_RIGHT_X, y, "As at 31 Mar 2024")
+    c.drawRightString(_VALUE2_RIGHT_X, y, "As at 31 Mar 2023")
+    y -= 18
+
+    c.setFont("Helvetica", 9)
+    for label, note, value1, value2 in _UNRULED_BS_ROWS:
+        bold = label.startswith("Total")
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 9)
+        c.drawString(_LABEL_X, y, label)
+        if note:
+            c.drawString(_NOTE_X, y, note)
+        c.drawRightString(_VALUE1_RIGHT_X, y, value1)
+        c.drawRightString(_VALUE2_RIGHT_X, y, value2)
+        y -= 16
+
+    c.save()
+    print(f"Wrote {path}")
+
+
 if __name__ == "__main__":
     build_combined_statements()
     build_separate_statements()
     build_audited_with_front_matter()
+    build_unruled_balance_sheet()

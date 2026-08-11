@@ -20,7 +20,11 @@ Company profile files (real covenant thresholds from real term sheets) stay
 in local files that are individually gitignored and never open-sourced; a
 synthetic placeholder profile (`profiles/sample_co.py`) ships in the repo
 instead, so the project stays runnable end-to-end without any real deal
-data ever leaving the local machine or deployment.
+data ever leaving the local machine or deployment. A real profile reaches a
+*deployed* instance (Render has no persistent disk, so a gitignored file
+never gets there) via a `LEDGER_PROFILE_<ID>` env var holding the profile
+as JSON, set directly in Render's dashboard, never committed. This is an
+interim mechanism, see item 7 in the build plan below.
 
 **Built and tested end-to-end:**
 - `src/schema.py` — normalized financial line-item schema with `Financials` and
@@ -36,7 +40,8 @@ data ever leaving the local machine or deployment.
   pointers (no LLM), ranked by severity, deduplicated in the final checklist.
 - `profiles/sample_co.py` — synthetic profile with invented covenant-style
   thresholds, used for tests, the API, and the frontend demo. Real profiles
-  follow the same shape but stay local and gitignored (see `profiles/__init__.py`).
+  follow the same shape but stay local and gitignored (see `profiles/__init__.py`),
+  or, for a deployed instance, live only in a `LEDGER_PROFILE_<ID>` env var.
 - `src/parsing/` — raw extraction (xlsx/csv/text-based pdf -> label/value
   pairs; `grid_extract.py` holds the numeric parsing and note-column
   detection shared by the xlsx/csv path (`raw_extract.py`) and the pdf path
@@ -69,9 +74,13 @@ data ever leaving the local machine or deployment.
    text, not assumed page position, so combined statement packs, statements
    split across separate files, and signed audit reports with several pages
    of front matter before the real statements all work the same way. A
-   statement whose table has no per-row ruling lines (multiple line items'
-   figures collapsed into one cell) is flagged under `needs_review` rather
-   than guessed at; a PyMuPDF-based fallback for that case is future scope.
+   statement page with no per-row ruling lines (confirmed to be the common
+   case on Nandan's real incoming financials, not an edge case) goes
+   through a coordinate-based fallback that rebuilds the grid from word
+   positions rather than pdfplumber's own table-structure inference; only
+   if that also can't confidently split a row is the page flagged under
+   `needs_review` instead of guessed at. See Known gaps for where this
+   still falls short.
 6. **Real deal data never leaves the deployment.** Resume bullets describe
    what was built, not what data was processed.
 
@@ -88,16 +97,27 @@ data ever leaving the local machine or deployment.
    color-coded flags, risk summary panel, read-only needs-review section.
 5. **Deployment** — DONE. Railway, both services behind a shared HTTP Basic
    auth gate.
-6. **Text-based PDF parsing** — DONE. pdfplumber for tables (ruled-line
-   strategy first, whitespace-alignment fallback). Statement pages found by
-   header text; front-matter and trailing notes sections excluded from
-   statement page ranges rather than assumed away by page position. Shares
-   numeric parsing and note-column detection with the Excel/CSV path via
-   `grid_extract.py`. A PyMuPDF-based fallback for statements with no
-   per-row ruling lines (see Known gaps) is not started.
+6. **Text-based PDF parsing** — DONE. pdfplumber for tables: ruled-line
+   strategy, whitespace-alignment fallback, then a coordinate-based
+   fallback (cluster words into rows by y-position, then into columns by
+   x-position clusters that recur across most rows) for the common case of
+   a statement with no ruling lines at all. All three strategies are tried
+   per page and the one that recovers the most real data wins. Statement
+   pages found by header text; front-matter and trailing notes sections
+   excluded from statement page ranges rather than assumed away by page
+   position. Shares numeric parsing and note-column detection with the
+   Excel/CSV path via `grid_extract.py`. Validated against real target
+   financials during development (never committed); see Known gaps for
+   where the coordinate fallback still underperforms on one statement type.
 7. **PostgreSQL persistence** — store parsed financials, computed ratios, and
    analyst overrides per company. Enables historical view without extra work.
-   Not started.
+   Not started. Will also retire the current file- and env-var-based profile
+   loading (`profiles/__init__.py`'s `_discover_local_profiles`/
+   `_discover_env_profiles`): both exist only because there's no database
+   yet to hold a real profile server-side, and the `LEDGER_PROFILE_<ID>` env
+   var path in particular is a stopgap for getting a profile onto a
+   deployed instance with no persistent disk, not a mechanism worth keeping
+   once profiles are database-backed.
 8. **Manual-override UI** — needs_review is currently read-only; fixes happen
    by correcting the source file and re-uploading. Inline editing is future scope.
 
@@ -113,12 +133,20 @@ data ever leaving the local machine or deployment.
   not textbook conventions. `source: "convention"` marks which ones.
 - Cross-sheet field conflicts during year assignment are recorded but not
   surfaced anywhere in the frontend yet, only in the API response.
-- PDF statements with no per-row ruling lines (several line items' figures
-  collapsed into one multi-line table cell, seen on at least one real audit
-  PDF used for local validation) produce zero usable line items. Currently
-  flagged under `needs_review` (`pdf_unresolved_pages`) rather than guessed
-  at; a PyMuPDF-based fallback that can split merged cells is future scope,
-  not attempted in this pass to avoid overfitting to one document's layout.
+- The PDF coordinate-based fallback (`_extract_rows_by_coordinates` in
+  `src/parsing/pdf_extract.py`) is a heuristic calibrated against exactly
+  two documents: one synthetic fixture and one real Nandan target's
+  financials, used for local validation only, never committed. It's not
+  guaranteed to generalize to every unruled layout, only validated against
+  those two so far. On the real document's Cash Flow statement
+  specifically, it scored lower than the whitespace-aligned strategy on
+  one page and lost the pick, and the whitespace-aligned result that won
+  instead has truncated labels and some front-matter text bleeding in
+  (unresolved as of this pass, flagged for follow-up rather than chased
+  further to avoid overfitting the fallback to one page's specifics). If a
+  statement genuinely can't be split into rows at all by any of the three
+  strategies, it's flagged under `needs_review` (`pdf_unresolved_pages`)
+  rather than guessed at, same as before.
 
 ## Style rules for this codebase
 

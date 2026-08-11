@@ -19,7 +19,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from src.parsing.pdf_extract import extract_pdfs
+import pandas as pd
+import pdfplumber
+
+from src.parsing.grid_extract import extract_sheet_with_note_detection
+from src.parsing.pdf_extract import _extract_rows_by_coordinates, extract_pdfs
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -123,10 +127,72 @@ def check_audited_with_front_matter():
     print("\naudited-with-front-matter checks passed.")
 
 
+def check_unruled_table_coordinate_fallback():
+    """Calls the coordinate-based fallback directly against a table with
+    no ruling lines and tight column gutters, rather than only through the
+    three-strategy chain in extract_pdfs(): which of the tied candidate
+    strategies the chain happens to pick for this particular fixture isn't
+    itself meaningful (see make_synthetic_pdfs.py's comment on this
+    fixture), what matters is that the fallback's own output is correct.
+    """
+    path = FIXTURES_DIR / "synthetic_unruled_balance_sheet.pdf"
+    with pdfplumber.open(path) as pdf:
+        page = pdf.pages[0]
+        assert page.extract_table() is None  # no ruling lines at all, confirms this fixture's premise
+
+        grid = _extract_rows_by_coordinates(page)
+        assert grid is not None
+
+    df = pd.DataFrame(grid, dtype=object)
+    sheet = extract_sheet_with_note_detection(df, "Balance Sheet (PDF)")
+
+    print("\n=== unruled table, coordinate fallback called directly ===")
+    for item in sheet.line_items:
+        print(f"  {item.label:35s} {item.values}")
+
+    labels = {item.label for item in sheet.line_items}
+    assert "Total Equity and Liabilities" in labels  # a widest-figure row, see fixture comment
+    assert "Total Assets" in labels
+
+    # Two rows carry no note number on purpose (a missing cell, not just a
+    # missing ruling line): their remaining values must still land in the
+    # right columns, not shift left into where the note would have been.
+    reserves = next(i for i in sheet.line_items if i.label == "Reserves and Surplus")
+    assert reserves.values == [31000000.0, 26000000.0], reserves.values
+
+    total_assets = next(i for i in sheet.line_items if i.label == "Total Assets")
+    assert total_assets.values == [77300000.0, 62500000.0], total_assets.values
+
+    # A row that does carry a note number must not have it collapsed into
+    # the label or lost, whether or not header-based exclusion caught it.
+    share_capital = next(i for i in sheet.line_items if i.label == "Share Capital")
+    # Both fiscal years are 50,00,000 in this fixture, so a correct read
+    # has that value twice; a note number (2) leaking in as a spurious
+    # extra value or corrupting the amount would break this count.
+    assert share_capital.values.count(5000000.0) == 2, share_capital.values
+    assert len(share_capital.values) in (2, 3)  # 2 if note excluded, 3 if not (both are fine here)
+
+    print("\nunruled-table coordinate-fallback checks passed.")
+
+
+def check_unruled_table_full_pipeline():
+    result = extract_pdfs([FIXTURES_DIR / "synthetic_unruled_balance_sheet.pdf"])
+    print_result("unruled table, full extract_pdfs() pipeline", result)
+
+    assert result.unresolved_pages == []
+    bs = result.sheets["Balance Sheet (PDF)"]
+    labels = {item.label for item in bs.line_items}
+    assert {"Share Capital", "Reserves and Surplus", "Total Assets"} <= labels
+
+    print("\nunruled-table full-pipeline check passed.")
+
+
 def main():
     check_combined_statements()
     check_separate_files()
     check_audited_with_front_matter()
+    check_unruled_table_coordinate_fallback()
+    check_unruled_table_full_pipeline()
     print("\nAll PDF extraction checks passed.")
 
 
