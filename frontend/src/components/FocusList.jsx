@@ -22,6 +22,14 @@ export default function FocusList({ risks, emptyNote }) {
               {typeof risk.value === "number" ? formatValue(risk.value) : risk.value}
             </span>
             {risk.basis === "derived" && <span className="basis-chip">derived</span>}
+            {risk.manual_inputs?.length > 0 && (
+              <span
+                className="basis-chip basis-chip-manual"
+                title={`Uses manually entered: ${risk.manual_inputs.join(", ")}`}
+              >
+                manual
+              </span>
+            )}
           </div>
           {risk.pointer && <p className="focus-pointer">{risk.pointer}</p>}
         </li>

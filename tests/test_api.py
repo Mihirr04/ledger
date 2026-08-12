@@ -212,6 +212,69 @@ def check_duplicate_sheet_name_names_both_files():
     print("\nduplicate-sheet-name checks passed.")
 
 
+def check_manual_entry_recompute():
+    """Typed-in figures reach the ratios through the same computation path.
+
+    The manual entry feature exists because extraction is incomplete, so
+    its results have to be exactly as trustworthy as extraction's. That
+    means one computation path, not a second one in the browser, which is
+    what /recompute is for: it takes the already parsed Financials back and
+    runs the same compute_all and summary generators the upload path calls.
+
+    Also pins the marking. A ratio that read a typed-in figure says so, and
+    says so alongside the derived marker rather than instead of it, since a
+    reconstructed EBITDA built from a typed-in profit before tax is both.
+    """
+    files = [_upload_tuple(FIXTURES_DIR / "synthetic_separate_balance_sheet.pdf", "application/pdf")]
+    analyzed = client.post("/analyze", files=files, data={}).json()
+
+    assert analyzed["financials"] is not None, "parsed financials must be exposed to recompute from"
+    missing = {m["field"] for m in analyzed["missing_fields"]}
+    assert "revenue" in missing, "balance sheet alone cannot supply revenue"
+    # Every offered field names at least one ratio it would unlock, so the
+    # list is work that changes the answer rather than transcription.
+    assert all(m["unlocks"] for m in analyzed["missing_fields"])
+
+    before = analyzed["risk_summary"]["ratio_panel"]
+    assert before["receivable_days"]["value"] is None
+
+    latest = analyzed["risk_summary"]["latest_year"]
+    recomputed = client.post("/recompute", json={
+        "financials": analyzed["financials"],
+        "manual_values": {latest: {"revenue": 100000000, "profit_before_tax": 5000000,
+                                   "interest_expense": 2000000, "depreciation": 1000000}},
+    }).json()
+
+    panel = recomputed["risk_summary"]["ratio_panel"]
+    assert recomputed["manual_fields_applied"][latest], recomputed["manual_fields_applied"]
+
+    receivable = panel["receivable_days"]
+    assert receivable["value"] is not None, "typed-in revenue did not reach the ratio"
+    assert "revenue" in receivable["manual_inputs"], receivable
+
+    # EBITDA was reconstructed from typed-in inputs, so both marks apply.
+    coverage = panel["interest_coverage"]
+    assert coverage["basis"] == "derived", coverage
+    assert "profit_before_tax" in coverage["manual_inputs"], coverage
+
+    # A ratio untouched by any typed-in figure carries no manual mark.
+    assert "manual_inputs" not in panel["inventory_days"], panel["inventory_days"]
+
+    # Garbage and unknown names are ignored rather than failing the request.
+    tolerant = client.post("/recompute", json={
+        "financials": analyzed["financials"],
+        "manual_values": {latest: {"revenue": "not a number", "no_such_field": 5},
+                          "FY99": {"revenue": 1}},
+    })
+    assert tolerant.status_code == 200, tolerant.text
+    assert tolerant.json()["manual_fields_applied"] == {}, tolerant.json()["manual_fields_applied"]
+
+    # Nothing to recompute from is a clear 400, not a stack trace.
+    assert client.post("/recompute", json={"financials": None}).status_code == 400
+
+    print("\nmanual-entry recompute checks passed.")
+
+
 def main():
     check_list_profiles()
     check_analyze_full_pipeline()
@@ -221,6 +284,7 @@ def main():
     check_unknown_profile_404()
     check_unsupported_file_type_400()
     check_duplicate_sheet_name_names_both_files()
+    check_manual_entry_recompute()
     print("\nAll API checks passed.")
 
 

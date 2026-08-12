@@ -48,6 +48,38 @@ DERIVED_EBITDA_NOTE = (
 )
 
 
+# Every schema field each ratio can read, including the alternatives it
+# will fall back on (total_debt or its two components, a reported EBITDA or
+# the three lines it can be rebuilt from). Deliberately a superset: it
+# answers "could filling this field in help" and "did a typed-in figure
+# reach this ratio", and being generous is right for both. A missing entry
+# here would silently under-report both.
+RATIO_INPUTS = {
+    "debt_to_tnw": ("total_debt", "short_term_debt", "long_term_debt",
+                    "shareholders_equity", "intangible_assets", "goodwill"),
+    "debt_to_ebitda": ("total_debt", "short_term_debt", "long_term_debt",
+                       "ebitda", "profit_before_tax", "interest_expense", "depreciation"),
+    "debt_to_assets": ("total_debt", "short_term_debt", "long_term_debt", "total_assets"),
+    "interest_coverage": ("ebitda", "profit_before_tax", "interest_expense", "depreciation"),
+    "dscr": ("ebitda", "profit_before_tax", "interest_expense", "depreciation",
+             "scheduled_principal_repayment"),
+    "current_ratio": ("current_assets", "current_liabilities"),
+    "quick_ratio": ("current_assets", "inventory", "current_liabilities"),
+    "inventory_days": ("inventory", "cogs"),
+    "receivable_days": ("receivables", "revenue"),
+    "payable_days": ("payables", "cogs"),
+    "ebitda_margin": ("ebitda", "profit_before_tax", "interest_expense",
+                      "depreciation", "revenue"),
+    "roce": ("ebit", "total_assets", "current_liabilities"),
+    "cash_conversion_cycle": ("inventory", "cogs", "receivables", "revenue", "payables"),
+}
+
+
+def ratios_unlocked_by(field_name: str) -> list[str]:
+    """Which ratios read this field. Drives the "unlocks" hint in the UI."""
+    return sorted(name for name, inputs in RATIO_INPUTS.items() if field_name in inputs)
+
+
 def compute_year_ratios(year: YearData) -> dict:
     """Compute the full ratio panel for a single year."""
     tnw = year.tangible_net_worth()

@@ -34,6 +34,43 @@ export const TREND_LABELS = {
   ccc_change_pct: "Cash Conversion Cycle Change",
 };
 
+// Schema field names, for the manual entry list. Separate from the ratio
+// labels because these name line items on a statement, and the generic
+// title-casing fallback mangles the abbreviations ("Cogs", "Ebitda").
+const FIELD_LABELS = {
+  revenue: "Revenue",
+  cogs: "Cost of goods sold",
+  gross_profit: "Gross profit",
+  operating_expenses: "Operating expenses",
+  ebitda: "EBITDA",
+  depreciation: "Depreciation and amortisation",
+  ebit: "EBIT",
+  interest_expense: "Finance costs",
+  profit_before_tax: "Profit before tax",
+  profit_after_tax: "Profit after tax",
+  cash_and_equivalents: "Cash and equivalents",
+  receivables: "Trade receivables",
+  inventory: "Inventories",
+  current_assets: "Total current assets",
+  fixed_assets: "Fixed assets",
+  intangible_assets: "Intangible assets",
+  goodwill: "Goodwill",
+  total_assets: "Total assets",
+  payables: "Trade payables",
+  short_term_debt: "Short-term borrowings",
+  long_term_debt: "Long-term borrowings",
+  current_liabilities: "Total current liabilities",
+  total_debt: "Total borrowings",
+  shareholders_equity: "Shareholders equity",
+  total_liabilities: "Total liabilities",
+  cash_from_operations: "Net cash from operating activities",
+  scheduled_principal_repayment: "Scheduled principal repayment",
+};
+
+export function formatFieldName(name) {
+  return FIELD_LABELS[name] || formatRatioName(name);
+}
+
 export function formatRatioName(name) {
   return RATIO_LABELS[name] || name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

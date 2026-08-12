@@ -32,7 +32,7 @@ export default function RatioTable({ ratioPanel, unclassifiedReasons }) {
             <th colSpan={3}>{group.label}</th>
           </tr>
           {group.rows.map((name) => {
-            const { value, status, basis } = ratioPanel[name];
+            const { value, status, basis, manual_inputs: manualInputs } = ratioPanel[name];
             const reason = unclassifiedReasons?.[name];
             return (
               <tr key={name} className={`status-row-${status}`}>
@@ -43,6 +43,17 @@ export default function RatioTable({ ratioPanel, unclassifiedReasons }) {
                       marker is that this one rests on an assumption the
                       statement itself did not make. */}
                   {basis === "derived" && <span className="basis-chip">derived</span>}
+                  {/* Shown alongside "derived", never instead of it: a ratio
+                      can rest on a reconstructed EBITDA whose inputs were
+                      typed in, and both facts matter later. */}
+                  {manualInputs?.length > 0 && (
+                    <span
+                      className="basis-chip basis-chip-manual"
+                      title={`Uses manually entered: ${manualInputs.join(", ")}`}
+                    >
+                      manual
+                    </span>
+                  )}
                   {reason && <span className="ratio-note">{reason}</span>}
                 </td>
                 <td className="numeric">{formatValue(value)}</td>

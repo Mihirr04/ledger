@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AuthError, analyze, clearCredentials, fetchProfiles, setCredentials } from "./api.js";
+import { AuthError, analyze, clearCredentials, fetchProfiles, recompute, setCredentials } from "./api.js";
 import CompanyPicker from "./components/CompanyPicker.jsx";
 import FileUpload from "./components/FileUpload.jsx";
 import RatioTable from "./components/RatioTable.jsx";
@@ -10,6 +10,7 @@ import TrendDetail from "./components/TrendDetail.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import LoginGate from "./components/LoginGate.jsx";
 import AppHeader from "./components/AppHeader.jsx";
+import ManualEntry from "./components/ManualEntry.jsx";
 
 export default function App() {
   // Everything below lives only in React state for the life of the page.
@@ -30,6 +31,11 @@ export default function App() {
   const [showAllRatios, setShowAllRatios] = useState(false);
   const [showTrendDetail, setShowTrendDetail] = useState(false);
   const [showNeedsReview, setShowNeedsReview] = useState(false);
+  const [showManualEntry, setShowManualEntry] = useState(false);
+  // Typed-in figures, keyed by fiscal year then schema field. In memory
+  // only, like everything else here.
+  const [manualValues, setManualValues] = useState({});
+  const [recomputing, setRecomputing] = useState(false);
 
   // afterLogin distinguishes the 401 on first page load, when no credential
   // has been entered yet and none is expected, from a 401 following an
@@ -77,6 +83,8 @@ export default function App() {
         profileId: covenantMode ? selectedProfileId : null,
       });
       setResult(data);
+      setManualValues({});
+      setShowManualEntry(false);
       setShowAllRatios(false);
       setShowTrendDetail(false);
       setShowNeedsReview(false);
@@ -90,6 +98,61 @@ export default function App() {
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  const manualEntryCount = Object.values(manualValues).reduce(
+    (total, byField) =>
+      total + Object.values(byField || {}).filter((v) => v !== "" && v !== undefined).length,
+    0
+  );
+
+  // Nothing persists, so leaving the page loses typed figures. Warn only
+  // once there is something to lose.
+  useEffect(() => {
+    if (manualEntryCount === 0) return undefined;
+    function warn(event) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [manualEntryCount]);
+
+  function handleManualChange(fiscalYear, field, value) {
+    setManualValues((prev) => ({
+      ...prev,
+      [fiscalYear]: { ...(prev[fiscalYear] || {}), [field]: value },
+    }));
+  }
+
+  async function handleRecompute() {
+    if (!result?.financials) return;
+    setRecomputing(true);
+    setAnalyzeError(null);
+    try {
+      const data = await recompute({
+        financials: result.financials,
+        manualValues,
+        profileId: covenantMode ? selectedProfileId : null,
+        currency: result.currency,
+        currencyBasis: result.currency_basis,
+        currencyNote: result.currency_note,
+      });
+      // needs_review comes from parsing and is unchanged by typing a figure
+      // in, so it is carried across rather than dropped from the view.
+      setResult((prev) => ({ ...prev, ...data, needs_review: prev.needs_review }));
+      setShowAllRatios(true);
+    } catch (err) {
+      if (err instanceof AuthError) {
+        clearCredentials();
+        setNeedsAuth(true);
+        setAuthError(err.message);
+      } else {
+        setAnalyzeError(err.message);
+      }
+    } finally {
+      setRecomputing(false);
     }
   }
 
@@ -189,6 +252,28 @@ export default function App() {
                 risks={summary.primary_risks}
                 emptyNote="Nothing scored worse than good on the ratios that could be computed. Check the needs review section below before treating that as a clean result."
               />
+
+              <div className="ratios-header">
+                <h3>Fill in missing figures ({result.missing_fields?.length ?? 0})</h3>
+                <button
+                  type="button"
+                  className="toggle-button"
+                  onClick={() => setShowManualEntry((v) => !v)}
+                >
+                  {showManualEntry ? "hide" : "show"}
+                </button>
+              </div>
+              {showManualEntry && (
+                <ManualEntry
+                  missingFields={result.missing_fields}
+                  years={summary.years_analyzed}
+                  values={manualValues}
+                  onChange={handleManualChange}
+                  onRecompute={handleRecompute}
+                  onClear={() => setManualValues({})}
+                  busy={recomputing}
+                />
+              )}
 
               <div className="ratios-header">
                 <h3>All ratios</h3>

@@ -79,3 +79,26 @@ export async function analyze({ files, profileId, companyName, currency }) {
   }
   return response.json();
 }
+
+export async function recompute({ financials, manualValues, profileId, currency, currencyBasis, currencyNote }) {
+  const response = await fetch(`${API_BASE_URL}/recompute`, {
+    method: "POST",
+    headers: { ...authHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      financials,
+      manual_values: manualValues,
+      profile_id: profileId || null,
+      currency: currency ?? null,
+      currency_basis: currencyBasis ?? null,
+      currency_note: currencyNote ?? null,
+    }),
+  });
+
+  if (response.status === 401) {
+    throw new AuthError(await parseErrorMessage(response));
+  }
+  if (!response.ok) {
+    throw new Error(`Recompute failed: ${await parseErrorMessage(response)}`);
+  }
+  return response.json();
+}

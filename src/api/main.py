@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from profiles import PROFILES, get_profile
@@ -34,7 +34,8 @@ from src.parsing.currency import resolve_currency
 from src.parsing.pdf_extract import extract_pdfs
 from src.parsing.raw_extract import RawSheet, extract_raw
 from src.parsing.year_assignment import CombinedAssignmentResult, assign_years_multi_sheet
-from src.ratios import compute_all
+from src.ratios import compute_all, ratios_unlocked_by
+from src.schema import FIELD_STATEMENT, financials_from_dict, financials_to_dict
 
 # Every route requires the shared credential when one is configured (see
 # src/api/auth.py); this list keeps that a single declaration rather than
@@ -326,5 +327,110 @@ async def analyze(
         "currency_note": currency_result["currency_note"],
         "currency_declarations": pdf_notes["currency_declarations"],
         "risk_summary": risk_summary,
+        # The parsed object itself, so manual entries can be merged into it
+        # and recomputed without re-uploading or re-parsing the document.
+        "financials": financials_to_dict(combined.financials) if combined.financials else None,
+        "missing_fields": _missing_fields(combined.financials),
+        "manual_fields_applied": {},
         "needs_review": _build_needs_review(mapped_sheets, raw_sheets, combined, pdf_notes),
+    }
+
+
+def _missing_fields(financials) -> list[dict]:
+    """Schema fields with no value, that some ratio would actually use.
+
+    Drives the manual entry list. Fields no ratio reads are left out: the
+    point is to offer the analyst work that changes the answer, not to ask
+    them to transcribe a statement.
+    """
+    if financials is None:
+        return []
+
+    years = [y.fiscal_year for y in financials.years]
+    missing = []
+    for field_name, statement in FIELD_STATEMENT.items():
+        unlocks = ratios_unlocked_by(field_name)
+        if not unlocks:
+            continue
+        present = {y.fiscal_year: getattr(y, field_name) for y in financials.years}
+        if all(v is not None for v in present.values()):
+            continue
+        missing.append({
+            "field": field_name,
+            "statement": statement,
+            "unlocks": unlocks,
+            # Existing values are sent back so the UI can pre-fill the year
+            # that did parse and leave only the genuine gap to be typed.
+            "existing": {fy: present.get(fy) for fy in years},
+        })
+    return missing
+
+
+def _apply_manual_values(financials, manual_values: dict) -> dict:
+    """Overlay typed-in figures onto the parsed years.
+
+    Returns which fields were actually applied per year, so the flagging
+    layer can mark the ratios that read them. Unknown field names and
+    unknown fiscal years are ignored rather than raising: this crosses an
+    HTTP boundary, and a stale client should not be able to fail a
+    recomputation outright.
+    """
+    applied: dict[str, list[str]] = {}
+    by_year = {y.fiscal_year: y for y in financials.years}
+    for fiscal_year, fields in (manual_values or {}).items():
+        year = by_year.get(fiscal_year)
+        if year is None or not isinstance(fields, dict):
+            continue
+        for field_name, raw in fields.items():
+            if field_name not in FIELD_STATEMENT or raw is None or raw == "":
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                continue
+            setattr(year, field_name, value)
+            applied.setdefault(fiscal_year, []).append(field_name)
+    return applied
+
+
+@app.post("/recompute")
+def recompute(payload: dict = Body(...)):
+    """Recompute a screening from an already parsed Financials plus manual values.
+
+    Deliberately reuses compute_all and the same summary generators the
+    upload path calls, rather than recomputing anything client side. The
+    manual entry feature exists because extraction is incomplete, so its
+    results have to be exactly as trustworthy as extraction's, which means
+    one computation path and not two.
+    """
+    raw_financials = payload.get("financials")
+    if not raw_financials or not raw_financials.get("years"):
+        raise HTTPException(400, "No parsed financials were supplied to recompute from.")
+
+    financials = financials_from_dict(raw_financials)
+    applied = _apply_manual_values(financials, payload.get("manual_values"))
+
+    profile_id = payload.get("profile_id")
+    computed = compute_all(financials)
+    if profile_id:
+        try:
+            profile = get_profile(profile_id)
+        except KeyError:
+            raise HTTPException(404, f"Unknown profile_id '{profile_id}'. Available: {list(PROFILES)}")
+        risk_summary = generate_risk_summary(computed, profile, manual_fields_by_year=applied)
+    else:
+        risk_summary = generate_screening_summary(
+            computed, financials.company_name, manual_fields_by_year=applied
+        )
+
+    return {
+        "mode": "covenant" if profile_id else "screening",
+        "company_name": financials.company_name,
+        "currency": payload.get("currency"),
+        "currency_basis": payload.get("currency_basis"),
+        "currency_note": payload.get("currency_note"),
+        "risk_summary": risk_summary,
+        "financials": financials_to_dict(financials),
+        "missing_fields": _missing_fields(financials),
+        "manual_fields_applied": applied,
     }

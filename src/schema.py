@@ -14,6 +14,40 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
+# Which statement each schema field is read off, so the manual entry UI can
+# group fields by the document an analyst would have open in front of them
+# rather than presenting one flat list of everything that is missing.
+FIELD_STATEMENT = {
+    "revenue": "Statement of Profit and Loss",
+    "cogs": "Statement of Profit and Loss",
+    "gross_profit": "Statement of Profit and Loss",
+    "operating_expenses": "Statement of Profit and Loss",
+    "ebitda": "Statement of Profit and Loss",
+    "depreciation": "Statement of Profit and Loss",
+    "ebit": "Statement of Profit and Loss",
+    "interest_expense": "Statement of Profit and Loss",
+    "profit_before_tax": "Statement of Profit and Loss",
+    "profit_after_tax": "Statement of Profit and Loss",
+    "cash_and_equivalents": "Balance Sheet",
+    "receivables": "Balance Sheet",
+    "inventory": "Balance Sheet",
+    "current_assets": "Balance Sheet",
+    "fixed_assets": "Balance Sheet",
+    "intangible_assets": "Balance Sheet",
+    "goodwill": "Balance Sheet",
+    "total_assets": "Balance Sheet",
+    "payables": "Balance Sheet",
+    "short_term_debt": "Balance Sheet",
+    "long_term_debt": "Balance Sheet",
+    "current_liabilities": "Balance Sheet",
+    "total_debt": "Balance Sheet",
+    "shareholders_equity": "Balance Sheet",
+    "total_liabilities": "Balance Sheet",
+    "cash_from_operations": "Cash Flow Statement",
+    "scheduled_principal_repayment": "Cash Flow Statement",
+}
+
+
 @dataclass
 class YearData:
     """
@@ -136,3 +170,39 @@ class Financials:
 
     def has_trend_data(self) -> bool:
         return len(self.years) >= 2
+
+
+# Serialization for the manual entry round trip. The parsed Financials has
+# to reach the browser and come back so recomputation runs on the same
+# object the automatic extraction produced, rather than re-parsing the file
+# or, worse, recomputing anything client side.
+_YEAR_FIELDS = tuple(f for f in YearData.__dataclass_fields__ if f != "fiscal_year")
+
+
+def financials_to_dict(financials: Financials) -> dict:
+    return {
+        "company_name": financials.company_name,
+        "currency": financials.currency,
+        "years": [
+            {"fiscal_year": y.fiscal_year, **{f: getattr(y, f) for f in _YEAR_FIELDS}}
+            for y in financials.years
+        ],
+    }
+
+
+def financials_from_dict(data: dict) -> Financials:
+    """Rebuild a Financials, ignoring anything not on the schema.
+
+    Unknown keys are dropped rather than raising, since this crosses an
+    HTTP boundary and a stale client should degrade to "that field is not
+    recognized" rather than failing the whole recomputation.
+    """
+    years = []
+    for raw in data.get("years", []):
+        fields = {f: raw.get(f) for f in _YEAR_FIELDS if raw.get(f) is not None}
+        years.append(YearData(fiscal_year=raw.get("fiscal_year", ""), **fields))
+    return Financials(
+        company_name=data.get("company_name", ""),
+        currency=data.get("currency", ""),
+        years=years,
+    )

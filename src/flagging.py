@@ -16,7 +16,7 @@ threshold breach and a template string in the profile.
 
 from typing import Optional
 
-from .ratios import DERIVED_EBITDA_NOTE, EBITDA_DEPENDENT_RATIOS
+from .ratios import DERIVED_EBITDA_NOTE, EBITDA_DEPENDENT_RATIOS, RATIO_INPUTS
 
 from .screening import (
     PROVISIONAL_NOTE,
@@ -102,7 +102,12 @@ def _classify(ratio_name: str, value: Optional[float], thresholds: dict) -> str:
     return "unclassified"
 
 
-def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False) -> dict:
+def _classify_year(
+    year_ratios: dict,
+    thresholds: dict,
+    screening: bool = False,
+    manual_fields: Optional[set] = None,
+) -> dict:
     """Classify every ratio in a single year against the threshold table.
 
     Ratios reading a reconstructed EBITDA are marked basis="derived". The
@@ -112,6 +117,7 @@ def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False)
     see which of them stated EBITDA and which had it inferred.
     """
     ebitda_basis = year_ratios.get("_ebitda_basis")
+    manual_fields = manual_fields or set()
 
     classifications = {}
     for ratio_name, value in year_ratios.items():
@@ -123,6 +129,14 @@ def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False)
         entry = {"value": value, "status": status}
         if ratio_name in EBITDA_DEPENDENT_RATIOS and value is not None and ebitda_basis:
             entry["basis"] = ebitda_basis
+        # Which typed-in figures this ratio actually read. Kept separate
+        # from basis rather than folded into it: a ratio can rest on a
+        # derived EBITDA whose profit before tax was typed in, and both
+        # facts matter to whoever reads the number later.
+        if value is not None and manual_fields:
+            used = sorted(manual_fields & set(RATIO_INPUTS.get(ratio_name, ())))
+            if used:
+                entry["manual_inputs"] = used
         classifications[ratio_name] = entry
     return classifications
 
@@ -187,6 +201,7 @@ def _summarize(
     pointers: dict,
     screening: bool,
     company_name: Optional[str],
+    manual_fields_by_year: Optional[dict] = None,
 ) -> dict:
     """Shared body of both modes.
 
@@ -201,7 +216,11 @@ def _summarize(
 
     latest_year = years_present[-1]
     latest_ratios = computed_ratios["by_year"][latest_year]
-    latest_classification = _classify_year(latest_ratios, thresholds, screening=screening)
+    manual_fields_by_year = manual_fields_by_year or {}
+    latest_classification = _classify_year(
+        latest_ratios, thresholds, screening=screening,
+        manual_fields=set(manual_fields_by_year.get(latest_year, [])),
+    )
 
     worst_status = "bad" if screening else "red"
 
@@ -223,6 +242,8 @@ def _summarize(
         # findings list is what an analyst reads first and acts on.
         if classified.get("basis"):
             risk["basis"] = classified["basis"]
+        if classified.get("manual_inputs"):
+            risk["manual_inputs"] = classified["manual_inputs"]
         primary_risks.append(risk)
 
     # Sanity flag: negative tangible net worth stands on its own, with no
@@ -312,7 +333,11 @@ def _summarize(
     }
 
 
-def generate_screening_summary(computed_ratios: dict, company_name: Optional[str] = None) -> dict:
+def generate_screening_summary(
+    computed_ratios: dict,
+    company_name: Optional[str] = None,
+    manual_fields_by_year: Optional[dict] = None,
+) -> dict:
     """Default entry point. First pass screening with no company profile.
 
     This is what Nandan does first, when a business arrives for
@@ -330,6 +355,7 @@ def generate_screening_summary(computed_ratios: dict, company_name: Optional[str
         pointers=SCREENING_POINTERS,
         screening=True,
         company_name=company_name,
+        manual_fields_by_year=manual_fields_by_year,
     )
     if "error" in summary:
         return summary
@@ -345,7 +371,11 @@ def generate_screening_summary(computed_ratios: dict, company_name: Optional[str
     return summary
 
 
-def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
+def generate_risk_summary(
+    computed_ratios: dict,
+    profile: dict,
+    manual_fields_by_year: Optional[dict] = None,
+) -> dict:
     """Secondary entry point. Checks against a company's finalized covenants.
 
     Only meaningful once Nandan has actually negotiated terms for this
@@ -360,4 +390,5 @@ def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
         pointers=profile.get("diligence_pointers", {}),
         screening=False,
         company_name=profile.get("company_name"),
+        manual_fields_by_year=manual_fields_by_year,
     )
