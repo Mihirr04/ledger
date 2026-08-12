@@ -452,9 +452,107 @@ def build_unruled_profit_and_loss():
     print(f"Wrote {path}")
 
 
+# --- Fixture 6: subtitle variants that a narrow grammar rejected ---------
+
+# Both statement titles here were rejected outright by the original
+# subtitle grammar, so neither statement was found on a real target's
+# provisional financials and the whole document produced nothing.
+#
+# The balance sheet carries an ordinal with punctuation inside it,
+# "31'st March 2026", which is how the real document was typed. The
+# profit and loss title states a span rather than a closing date, "for the
+# period 1st April 2025 to 31st March 2026", with no "ended" anywhere.
+# Both are ordinary phrasings; the grammar simply had not met them.
+#
+# The address line is deliberate too. On the real document extraction split
+# the PIN code so a fragment parsed as a value, which made the address look
+# like the first line item and capped the year header search above every
+# real header. Keeping a numeric PIN in the address here exercises that
+# path rather than assuming it away.
+_SUBTITLE_VARIANT_BS_ROWS = [
+    ("Share Capital", "1", "1,00,000", "1,00,000"),
+    ("Reserves and Surplus", "2", "3,14,55,424", "2,79,80,698"),
+    ("Long-term borrowings", "3", "51,39,014", "6,52,268"),
+    ("Trade payables", "4", "6,23,45,600", "7,23,73,000"),
+    ("Inventories", "5", "4,98,80,525", "4,60,18,276"),
+    ("Trade Receivables", "6", "3,24,64,559", "2,40,95,803"),
+    ("Total", "", "13,00,00,000", "12,00,00,000"),
+]
+
+_SUBTITLE_VARIANT_PL_ROWS = [
+    ("Revenue from operations", "15", "12,33,41,546", "12,75,01,741"),
+    ("Other Income", "16", "84,67,486", "1,39,06,616"),
+    ("Total Income", "", "13,18,09,032", "14,14,08,357"),
+    ("Cost of materials consumed", "17", "8,58,16,153", "9,02,96,967"),
+    ("Finance costs", "21", "1,62,17,921", "71,09,445"),
+    ("Depreciation and amortisation expense", "", "67,50,000", "65,18,798"),
+    ("Profit before Tax", "", "4,87,66,302", "4,83,92,072"),
+]
+
+
+def _draw_variant_statement(canvas_obj, title, subtitle, col1_head, col2_head, rows):
+    """One page: company block with a numeric PIN, then title, then table."""
+    _, height = A4
+    y = height - 60
+
+    canvas_obj.setFont("Helvetica-Bold", 11)
+    canvas_obj.drawString(_LABEL_X, y, "SAMPLE CONTRACTS PVT LTD")
+    y -= 14
+    canvas_obj.setFont("Helvetica", 8)
+    canvas_obj.drawString(_LABEL_X, y, "PLOT NO 56, POCKET-1, SOMEPLACE , NEW CITY , 110025")
+    y -= 20
+
+    canvas_obj.setFont("Helvetica-Bold", 10)
+    canvas_obj.drawString(_LABEL_X, y, f"{title} {subtitle}")
+    y -= 24
+
+    canvas_obj.setFont("Helvetica-Bold", 8)
+    canvas_obj.drawString(_LABEL_X, y, "Particulars")
+    canvas_obj.drawString(_NOTE_X, y, "Note No")
+    canvas_obj.drawRightString(_VALUE1_RIGHT_X, y, col1_head)
+    canvas_obj.drawRightString(_VALUE2_RIGHT_X, y, col2_head)
+    y -= 16
+
+    canvas_obj.setFont("Helvetica", 8)
+    for label, note, value1, value2 in rows:
+        canvas_obj.drawString(_LABEL_X, y, label)
+        if note:
+            canvas_obj.drawString(_NOTE_X, y, note)
+        canvas_obj.drawRightString(_VALUE1_RIGHT_X, y, value1)
+        canvas_obj.drawRightString(_VALUE2_RIGHT_X, y, value2)
+        y -= 14
+
+
+def build_subtitle_variant_statements():
+    path = FIXTURES_DIR / "synthetic_subtitle_variants.pdf"
+    c = canvas.Canvas(str(path), pagesize=A4)
+
+    _draw_variant_statement(
+        c,
+        "Balance Sheet",
+        "as at 31'st March 2026",
+        "March 2026",
+        "March 2025",
+        _SUBTITLE_VARIANT_BS_ROWS,
+    )
+    c.showPage()
+
+    _draw_variant_statement(
+        c,
+        "Provisional Profit and Loss statement",
+        "for the period 1st April 2025 to 31st March 2026",
+        "March 2026",
+        "March 2025",
+        _SUBTITLE_VARIANT_PL_ROWS,
+    )
+    c.save()
+    print(f"Wrote {path}")
+
+
 if __name__ == "__main__":
     build_combined_statements()
     build_separate_statements()
     build_audited_with_front_matter()
     build_unruled_balance_sheet()
     build_unruled_profit_and_loss()
+    build_subtitle_variant_statements()

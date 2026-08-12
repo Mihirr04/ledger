@@ -114,15 +114,29 @@ _NOTES_SECTION_PATTERN = re.compile(
 # statement title (e.g. "...the cash flow statement for the year then
 # ended, and notes to..." matches "cash flow statement" at the start, but
 # "then ended, and notes to..." isn't a date and fails the subtitle match).
+# An ordinal suffix, optionally with punctuation wedged in front of it.
+# Real statements write "31'st March 2026" (seen on an actual provisional
+# balance sheet), and a stray apostrophe should not decide whether a
+# statement is found at all.
+_ORDINAL_SUFFIX = r"(?:\s*['‘’`]?\s*(?:st|nd|rd|th))?"
+# Day and month may be separated by space, hyphen, slash or dot, since
+# "31-Mar-2025" and "31 March 2025" are both ordinary on Indian statements.
 _DATE_TAIL = (
-    r"(?:\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]+|[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?)"
-    r"\s*,?\s*\d{4}"
+    rf"(?:\d{{1,2}}{_ORDINAL_SUFFIX}[\s/.-]+[A-Za-z]+|[A-Za-z]+[\s/.-]+\d{{1,2}}{_ORDINAL_SUFFIX})"
+    r"[\s,/.-]*\d{4}"
 )
+# Statements covering a span write it as a range rather than a closing
+# date: "for the period 1st April 2025 to 31st March 2026".
+_RANGE_SEPARATOR = r"(?:to|through|till|until|[-–—])"
+_DATE_OR_RANGE = rf"{_DATE_TAIL}(?:\s*{_RANGE_SEPARATOR}\s*{_DATE_TAIL})?"
+# "ended" is optional because a range subtitle does not use it. Dropping it
+# does not loosen the guard below: whichever lead-in matches, a real date
+# still has to follow, which is what rejects prose.
+_SUBTITLE_LEAD_IN = r"(?:as\s+(?:at|on)|for\s+the\s+(?:year|period)(?:\s+then)?(?:\s+ended)?)"
 _QUALIFIER_WORD = r"(?:Provisional|Consolidated|Standalone|Unaudited|Audited|Draft|Reviewed|Restated)"
 _QUALIFIER_GROUP = rf"\(\s*{_QUALIFIER_WORD}(?:\s*,\s*{_QUALIFIER_WORD})*\s*\)"
 _SUBTITLE_PATTERN = re.compile(
-    rf"(?:as\s+(?:at|on)|for\s+the\s+(?:year|period)(?:\s+then)?\s+ended)\s+{_DATE_TAIL}"
-    rf"(?:\s*{_QUALIFIER_GROUP})?",
+    rf"{_SUBTITLE_LEAD_IN}\s+{_DATE_OR_RANGE}(?:\s*{_QUALIFIER_GROUP})?",
     re.IGNORECASE,
 )
 

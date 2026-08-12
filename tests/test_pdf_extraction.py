@@ -276,6 +276,84 @@ def check_sparse_note_column_does_not_displace_a_year():
     print("\nsparse-note-column checks passed.")
 
 
+def check_subtitle_variants_are_recognized():
+    """Ordinary title phrasings that a narrow subtitle grammar rejected.
+
+    Regression test for a total miss on a real target: every statement type
+    on every uploaded file was reported not found, and the document produced
+    nothing at all. The statement name patterns were fine. The subtitle
+    validator was the problem, an allowlist of two lead-in phrasings and one
+    date shape, written to reject auditor report prose that line-wraps
+    starting with a statement name. Anything outside that allowlist was
+    thrown away with it.
+
+    Two real phrasings it rejected:
+      "Balance Sheet as at 31'st March 2026"          punctuation in the ordinal
+      "... for the period 1st April 2025 to 31st March 2026"   a span, no "ended"
+
+    The prose rejection has to survive, so the negative cases are asserted
+    alongside. Losing that guard would let an auditor's report sentence be
+    mistaken for a statement header, which is a worse failure than this one.
+    """
+    from src.parsing.pdf_extract import _classify_line
+
+    accepted = {
+        "Balance Sheet as at 31'st March 2026": "balance_sheet",
+        "Provisional Profit and Loss statement for the period 1st April 2025 to 31st March 2026": "profit_and_loss",
+        "Statement of Profit and loss for the year ended 31st March 2025": "profit_and_loss",
+        "Balance Sheet as at 31-Mar-2025": "balance_sheet",
+        "Cash Flow Statement for the year ended 31 March 2024": "cash_flow",
+        "Provisional Consolidated Balance sheet as at March 31, 2026": "balance_sheet",
+    }
+    for line, expected in accepted.items():
+        assert _classify_line(line) == expected, f"{line!r} -> {_classify_line(line)}"
+
+    rejected = [
+        "the cash flow statement for the year then ended, and notes to the financial statements",
+        "We have audited the balance sheet of the Company as at the date mentioned therein",
+        "In our opinion the profit and loss account gives a true and fair view of the state",
+        "balance sheet items are stated at historical cost unless otherwise disclosed below",
+    ]
+    for line in rejected:
+        assert _classify_line(line) is None, f"prose accepted as a header: {line!r}"
+
+    print("\nsubtitle-variant classification checks passed.")
+
+
+def check_subtitle_variant_document_parses_end_to_end():
+    """The same variants through the whole pipeline, years included.
+
+    Finding the statement is only half of it. On the real document the
+    company address line carried a PIN code that extraction split, so a
+    fragment parsed as a value and the address became the first line item.
+    Year header detection stops at the first line item, so every real year
+    header sat below the cutoff and no year was assigned even once the
+    statements were found. The fixture keeps a numeric PIN in its address
+    for that reason.
+    """
+    from src.parsing.field_mapping import map_raw
+    from src.parsing.year_assignment import assign_years_multi_sheet
+
+    result = extract_pdfs([FIXTURES_DIR / "synthetic_subtitle_variants.pdf"])
+    assert "Balance Sheet (PDF)" in result.sheets, result.statement_not_found
+    assert "Statement of Profit and Loss (PDF)" in result.sheets, result.statement_not_found
+
+    combined = assign_years_multi_sheet(
+        map_raw(result.sheets), result.sheets, "Fixture Co", "INR"
+    )
+    assert combined.financials is not None, "no fiscal year was assigned"
+    years = {y.fiscal_year: y for y in combined.financials.years}
+    assert set(years) == {"FY25", "FY26"}, list(years)
+
+    # Values must land under the right year, not merely be present. The
+    # current year is the first value column on this layout.
+    assert years["FY26"].revenue == 123341546.0, years["FY26"].revenue
+    assert years["FY25"].revenue == 127501741.0, years["FY25"].revenue
+    assert years["FY26"].profit_before_tax == 48766302.0, years["FY26"].profit_before_tax
+
+    print("\nsubtitle-variant end-to-end checks passed.")
+
+
 def main():
     check_combined_statements()
     check_separate_files()
@@ -283,6 +361,8 @@ def main():
     check_unruled_table_coordinate_fallback()
     check_unruled_table_full_pipeline()
     check_sparse_note_column_does_not_displace_a_year()
+    check_subtitle_variants_are_recognized()
+    check_subtitle_variant_document_parses_end_to_end()
     print("\nAll PDF extraction checks passed.")
 
 

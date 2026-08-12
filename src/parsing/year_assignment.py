@@ -250,7 +250,20 @@ def _detect_year_headers(raw_sheet: RawSheet) -> dict[int, ParsedYear]:
     never needs the raw grid directly. Restricting to rows above the first
     line item avoids ever mistaking a financial value for a year number.
     """
-    header_limit = min((item.row_index for item in raw_sheet.line_items), default=None)
+    # Where the header zone ends. Using the first line item of any kind is
+    # too fragile: on a real statement the company address line
+    # ("PLOT NO 56 ... NEW DELHI, 110025") was split by extraction so a
+    # fragment of the PIN code parsed as a value, which made the address the
+    # first "line item" at row 1 and hid every real year header below it.
+    # A row carrying a single stray number is far more likely to be title or
+    # address text than a statement line, so the boundary is the first row
+    # that looks like actual comparative data, meaning two or more values.
+    # Statements with only one fiscal year have no such row, so they fall
+    # back to the original rule rather than scanning into their data.
+    header_limit = min(
+        (item.row_index for item in raw_sheet.line_items if len(item.values) >= 2),
+        default=min((item.row_index for item in raw_sheet.line_items), default=None),
+    )
 
     year_by_column: dict[int, ParsedYear] = {}
     for row_index, cells in raw_sheet.skipped_rows:
