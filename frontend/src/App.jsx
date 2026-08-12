@@ -6,6 +6,7 @@ import RatioTable from "./components/RatioTable.jsx";
 import FocusList from "./components/FocusList.jsx";
 import NeedsReview from "./components/NeedsReview.jsx";
 import TrendCoverage from "./components/TrendCoverage.jsx";
+import TrendDetail from "./components/TrendDetail.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import LoginGate from "./components/LoginGate.jsx";
 
@@ -26,6 +27,7 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState(null);
   const [result, setResult] = useState(null);
   const [showAllRatios, setShowAllRatios] = useState(false);
+  const [showTrendDetail, setShowTrendDetail] = useState(false);
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   function loadProfiles() {
@@ -69,6 +71,7 @@ export default function App() {
       });
       setResult(data);
       setShowAllRatios(false);
+      setShowTrendDetail(false);
       setShowNeedsReview(false);
     } catch (err) {
       if (err instanceof AuthError) {
@@ -155,6 +158,18 @@ export default function App() {
               )}
 
               <StatusStrip counts={summary.status_counts} />
+
+              <div className="ratios-header trend-detail-header">
+                <h3>Trend detail</h3>
+                <button
+                  type="button"
+                  className="toggle-button"
+                  onClick={() => setShowTrendDetail((v) => !v)}
+                >
+                  {showTrendDetail ? "hide" : "show"}
+                </button>
+              </div>
+              {showTrendDetail && <TrendDetail coverage={summary.trend_coverage} />}
 
               <h3>What to look at first</h3>
               <FocusList

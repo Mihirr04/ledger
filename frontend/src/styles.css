@@ -440,9 +440,29 @@ td.numeric {
   color: #666;
 }
 
-.trend-detail {
-  font-weight: 400;
+/* Trend detail sits between the status strip and the ranked findings, in
+   the same muted treatment as needs review: available on click, not
+   competing with the findings for first read. */
+.trend-detail-header h3,
+.trend-detail-header .toggle-button {
   color: #555;
+}
+
+.trend-detail-body {
+  margin-bottom: 18px;
+}
+
+.trend-detail-body h4 {
+  margin: 12px 0 4px;
+  font-size: 0.85rem;
+  color: #555;
+}
+
+.trend-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 0.9rem;
+  color: #444;
 }
 
 .review-section {
