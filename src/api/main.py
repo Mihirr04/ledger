@@ -68,15 +68,39 @@ def list_profiles():
 _SUPPORTED_SUFFIXES = (".xlsx", ".xls", ".csv", ".pdf")
 
 
-def _add_sheets(raw_sheets: dict[str, RawSheet], sheets: dict[str, RawSheet]) -> None:
+def _add_sheets(
+    raw_sheets: dict[str, RawSheet],
+    sheets: dict[str, RawSheet],
+    origins: dict[str, str],
+    source_label: str,
+) -> None:
+    """Merge one file's sheets in, refusing a name already taken.
+
+    Sheet names are how a statement is identified once it is out of its
+    file, so two sheets claiming one name is genuinely ambiguous rather
+    than merely awkward: nothing downstream could say which figures came
+    from which workbook. Refusing is right, but the message has to be
+    actionable, because the common cause is two exports that both defaulted
+    to "Sheet1" and the analyst is looking at several files at once. It
+    therefore names both offending files and says which thing to rename,
+    since "rename the sheet" reads just as easily as "rename the file".
+    """
     for sheet_name, sheet in sheets.items():
         if sheet_name in raw_sheets:
+            first = origins.get(sheet_name, "an earlier file")
             raise HTTPException(
                 400,
-                f"Duplicate sheet name '{sheet_name}' across uploaded files, "
-                "rename one of the sheets before uploading.",
+                f"Two uploaded files both contain a sheet named '{sheet_name}': "
+                f"{first} and {source_label}. Ledger identifies each statement by "
+                f"its sheet name, so it cannot tell which figures belong to which. "
+                f"Open one of those two files, rename the sheet tab inside the "
+                f"workbook (not the file itself) to something specific like "
+                f"'Balance Sheet' or 'P&L', and upload again. Spreadsheet exports "
+                f"often default to names like 'Sheet1', so this is common when "
+                f"statements arrive as separate files.",
             )
         raw_sheets[sheet_name] = sheet
+        origins[sheet_name] = source_label
 
 
 def _extract_uploaded_files(
@@ -101,7 +125,10 @@ def _extract_uploaded_files(
     the pipeline can't resolve with confidence.
     """
     raw_sheets: dict[str, RawSheet] = {}
-    pdf_tmp_paths: list[Path] = []
+    # Which uploaded file each sheet name came from, so a collision can name
+    # both culprits rather than just the name they fought over.
+    sheet_origins: dict[str, str] = {}
+    pdf_tmp_paths: list[tuple[Path, str]] = []
     pdf_notes = {"statement_not_found": [], "unresolved_pages": []}
 
     try:
@@ -115,7 +142,7 @@ def _extract_uploaded_files(
                 tmp_path = Path(tmp.name)
 
             if suffix == ".pdf":
-                pdf_tmp_paths.append(tmp_path)
+                pdf_tmp_paths.append((tmp_path, filename))
                 continue
 
             try:
@@ -133,15 +160,16 @@ def _extract_uploaded_files(
                 only_sheet.sheet_name = original_stem
                 sheets = {original_stem: only_sheet}
 
-            _add_sheets(raw_sheets, sheets)
+            _add_sheets(raw_sheets, sheets, sheet_origins, f"'{filename}'")
 
         if pdf_tmp_paths:
-            pdf_result = extract_pdfs(pdf_tmp_paths)
-            _add_sheets(raw_sheets, pdf_result.sheets)
+            pdf_result = extract_pdfs([path for path, _ in pdf_tmp_paths])
+            pdf_label = ", ".join(f"'{name}'" for _, name in pdf_tmp_paths)
+            _add_sheets(raw_sheets, pdf_result.sheets, sheet_origins, f"the uploaded PDF(s) {pdf_label}")
             pdf_notes["statement_not_found"] = pdf_result.statement_not_found
             pdf_notes["unresolved_pages"] = pdf_result.unresolved_pages
     finally:
-        for tmp_path in pdf_tmp_paths:
+        for tmp_path, _ in pdf_tmp_paths:
             tmp_path.unlink(missing_ok=True)
 
     return raw_sheets, pdf_notes

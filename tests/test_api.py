@@ -141,6 +141,72 @@ def check_unsupported_file_type_400():
     print("POST /analyze unsupported-file-type 400 check passed.")
 
 
+def check_duplicate_sheet_name_names_both_files():
+    """A sheet-name collision must say which files collided and what to rename.
+
+    This is the expected failure when statements arrive as separate
+    workbooks, because spreadsheet exports routinely default to "Sheet1".
+    Refusing is correct, since sheet names are how a statement is
+    identified once it is out of its file and nothing downstream could say
+    which figures came from which workbook. But an analyst holding several
+    files needs to be told which two are fighting, and "rename the sheet"
+    reads just as easily as "rename the file", so both are asserted here.
+    """
+    import io
+
+    import pandas as pd
+
+    def workbook(rows, sheet_name):
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            pd.DataFrame(rows).to_excel(writer, sheet_name=sheet_name, index=False, header=False)
+        return buffer.getvalue()
+
+    xl = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    balance_sheet = [["Particulars", "FY24"], ["Inventories", 100], ["Trade receivables", 200]]
+    profit_and_loss = [
+        ["Particulars", "FY24"],
+        ["Revenue from operations", 1000],
+        ["Cost of materials consumed", 600],
+    ]
+
+    response = client.post(
+        "/analyze",
+        files=[
+            ("files", ("target_balance_sheet.xlsx", workbook(balance_sheet, "Sheet1"), xl)),
+            ("files", ("target_profit_and_loss.xlsx", workbook(profit_and_loss, "Sheet1"), xl)),
+        ],
+        data={},
+    )
+    assert response.status_code == 400, response.status_code
+    detail = response.json()["detail"]
+    print(f"\ncollision detail: {detail}")
+
+    assert "Sheet1" in detail
+    # Both culprits named, not just the name they fought over.
+    assert "target_balance_sheet.xlsx" in detail, detail
+    assert "target_profit_and_loss.xlsx" in detail, detail
+    # Says which thing to rename, since file and sheet are easily confused.
+    assert "sheet tab" in detail and "not the file itself" in detail, detail
+
+    # The same two statements with distinct sheet names must still merge:
+    # receivable days needs receivables from the first file and revenue from
+    # the second, so a value here proves both were read, not just the last.
+    ok = client.post(
+        "/analyze",
+        files=[
+            ("files", ("target_balance_sheet.xlsx", workbook(balance_sheet, "Balance Sheet"), xl)),
+            ("files", ("target_profit_and_loss.xlsx", workbook(profit_and_loss, "P and L"), xl)),
+        ],
+        data={},
+    )
+    assert ok.status_code == 200, ok.status_code
+    panel = ok.json()["risk_summary"]["ratio_panel"]
+    assert panel["receivable_days"]["value"] is not None, panel["receivable_days"]
+
+    print("\nduplicate-sheet-name checks passed.")
+
+
 def main():
     check_list_profiles()
     check_analyze_full_pipeline()
@@ -149,6 +215,7 @@ def main():
     check_analyze_pdf_multi_file_merge_and_missing_statement()
     check_unknown_profile_404()
     check_unsupported_file_type_400()
+    check_duplicate_sheet_name_names_both_files()
     print("\nAll API checks passed.")
 
 
