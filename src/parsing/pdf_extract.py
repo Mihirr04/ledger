@@ -280,6 +280,16 @@ _SEGMENT_ANCHOR_TOLERANCE = 3.0
 # column (Particulars, Notes, each fiscal year) appears in nearly every
 # row.
 _MIN_COLUMN_ANCHOR_FRACTION = 0.5
+# A column can genuinely exist and still fall below that fraction. The
+# canonical case is a Schedule III "Notes" column, which carries a
+# reference only on real line items and is blank on every subtotal, total
+# and section-header row: on a P&L, which is mostly totals, notes can
+# appear on well under half the rows while still being a real column.
+# Relaxing the fraction for every page would manufacture columns out of
+# coincidental alignment, so this looser value is only ever used on a
+# second pass, and only when the first pass produced a provable collision.
+# See _extract_rows_by_coordinates.
+_SPARSE_COLUMN_ANCHOR_FRACTION = 0.25
 
 
 def _discover_anchors_from_positions(per_row_positions: list[list[float]], min_rows: int) -> list[float]:
@@ -299,7 +309,10 @@ def _discover_anchors_from_positions(per_row_positions: list[list[float]], min_r
     return anchors
 
 
-def _discover_column_anchors(row_segments: list[list[_Segment]]) -> list[float]:
+def _discover_column_anchors(
+    row_segments: list[list[_Segment]],
+    min_fraction: float = _MIN_COLUMN_ANCHOR_FRACTION,
+) -> list[float]:
     """Find x-positions that recur across enough distinct rows to be a
     real column boundary, using each row's already-locally-joined segments
     (see _split_row_into_segments) rather than individual words.
@@ -324,7 +337,7 @@ def _discover_column_anchors(row_segments: list[list[_Segment]]) -> list[float]:
     every row on the page.
     """
     data_rows = [segments for segments in row_segments if len(segments) >= 2]
-    min_rows = max(2, round(_MIN_COLUMN_ANCHOR_FRACTION * len(data_rows)))
+    min_rows = max(2, round(min_fraction * len(data_rows)))
     left = _discover_anchors_from_positions(
         [sorted(seg.x0 for seg in segments) for segments in data_rows], min_rows
     )
@@ -342,18 +355,52 @@ def _discover_column_anchors(row_segments: list[list[_Segment]]) -> list[float]:
     return anchors
 
 
+def _nearest_anchor_index(seg: _Segment, anchors: list[float]) -> int:
+    """Index of the column anchor closest to either edge of the segment."""
+    return min(
+        range(len(anchors)),
+        key=lambda i: min(abs(anchors[i] - seg.x0), abs(anchors[i] - seg.x1)),
+    )
+
+
+def _count_anchor_collisions(row_segments: list[list[_Segment]], anchors: list[float]) -> int:
+    """How many segments would lose their cell to an earlier segment in the
+    same row under this anchor set.
+
+    A collision is never a benign tie-break. Two segments in one row are two
+    distinct cells by construction (_split_row_into_segments only breaks on
+    a real gap), so if both resolve to one anchor, the anchor set is missing
+    a column that the page actually has, and assigning under it would
+    discard a real figure. Counting collisions is therefore the signal used
+    to decide whether the discovered columns describe the page at all,
+    rather than something to silently absorb.
+    """
+    dropped = 0
+    for segments in row_segments:
+        occupied: set[int] = set()
+        for seg in segments:
+            idx = _nearest_anchor_index(seg, anchors)
+            if idx in occupied:
+                dropped += 1
+            else:
+                occupied.add(idx)
+    return dropped
+
+
 def _assign_segments_to_columns(segments: list[_Segment], anchors: list[float]) -> list[Optional[str]]:
     """Bucket one row's segments by whichever column anchor is closest to
     either edge of the segment, so a row missing one cell (e.g. a "Total"
     line with no note number) still lines its other values up under the
     right column instead of shifting them left.
+
+    Callers must clear collisions with _count_anchor_collisions before
+    relying on this: a segment whose nearest anchor is already taken is
+    dropped here, which is only safe once the anchor set is known to give
+    every segment its own column.
     """
     cells: list[Optional[str]] = [None] * len(anchors)
     for seg in segments:
-        col_idx = min(
-            range(len(anchors)),
-            key=lambda i: min(abs(anchors[i] - seg.x0), abs(anchors[i] - seg.x1)),
-        )
+        col_idx = _nearest_anchor_index(seg, anchors)
         if cells[col_idx] is None:
             cells[col_idx] = seg.text
     return cells
@@ -377,7 +424,9 @@ def _extract_rows_by_coordinates(page: "pdfplumber.page.Page") -> Optional[list[
     Returns None if fewer than two column positions were found at all
     (a single column can't hold both a label and a value), the same
     "nothing usable" signal _extract_page_rows treats as this strategy
-    failing outright.
+    failing outright. It also returns None when no anchor set can seat
+    every segment in its own column, rather than emitting a grid with
+    figures quietly missing from it: see the collision recovery below.
     """
     words = page.extract_words()
     if not words:
@@ -389,6 +438,33 @@ def _extract_rows_by_coordinates(page: "pdfplumber.page.Page") -> Optional[list[
     anchors = _discover_column_anchors(row_segments)
     if len(anchors) < 2:
         return None
+
+    # A collision means two of a row's cells resolved to one column, so the
+    # page has a column the normal recurrence fraction was too strict to
+    # find. The observed case is a Notes column on a P&L: notes sit on only
+    # the real line items, not the subtotals, so the column can appear on
+    # ~38% of rows, miss the 50% cut, and then have its note references
+    # bucket into the adjacent fiscal-year column. Because notes are to the
+    # left of the figures, the note reference claims the cell first and the
+    # actual year's figure is the one dropped, turning e.g. revenue into the
+    # integer 19. That reads as a valid number all the way to the ratio
+    # panel, so it has to be caught structurally here rather than by a
+    # plausibility check downstream.
+    #
+    # Retry once at the sparse fraction, and only accept the relaxed set if
+    # it genuinely resolves the contention. Relaxing on evidence of a
+    # specific collision keeps this from inventing columns on pages that
+    # never had a problem.
+    if _count_anchor_collisions(row_segments, anchors):
+        relaxed = _discover_column_anchors(row_segments, _SPARSE_COLUMN_ANCHOR_FRACTION)
+        if len(relaxed) > len(anchors) and not _count_anchor_collisions(row_segments, relaxed):
+            anchors = relaxed
+        else:
+            # No column layout explains this page without losing a figure.
+            # Fail the strategy so a different one is scored, or the page is
+            # reported under needs_review, consistent with the rest of this
+            # module preferring an explicit flag over a confident guess.
+            return None
 
     return [_assign_segments_to_columns(segments, anchors) for segments in row_segments]
 

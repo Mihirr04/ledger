@@ -23,7 +23,14 @@ import pandas as pd
 import pdfplumber
 
 from src.parsing.grid_extract import extract_sheet_with_note_detection
-from src.parsing.pdf_extract import _extract_rows_by_coordinates, extract_pdfs
+from src.parsing.pdf_extract import (
+    _count_anchor_collisions,
+    _discover_column_anchors,
+    _extract_rows_by_coordinates,
+    _group_words_into_rows,
+    _split_row_into_segments,
+    extract_pdfs,
+)
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -187,12 +194,95 @@ def check_unruled_table_full_pipeline():
     print("\nunruled-table full-pipeline check passed.")
 
 
+def check_sparse_note_column_does_not_displace_a_year():
+    """A notes column too sparse to be recognized as a column must not end
+    up overwriting the fiscal year column next to it.
+
+    Regression test for a silent-corruption bug found on a real target's
+    P&L. Column anchors are only accepted when they recur across a minimum
+    fraction of rows; a Schedule III notes column carries a reference on
+    real line items but never on subtotals or totals, and on a P&L (mostly
+    totals) that puts it under the fraction. The unrecognized note
+    references then bucketed into the nearest recognized column, the first
+    fiscal year's, and since notes sit to the LEFT of the figures the
+    reference reached the cell first and the year's actual figure was the
+    one discarded.
+
+    What made it dangerous is that nothing downstream could tell: revenue
+    came through as the integer 18, a perfectly well-formed number, so the
+    ratio panel reported receivable days in the hundreds of thousands
+    instead of flagging anything as unparsed. The assertion that matters
+    most here is therefore not just that the figures are right, but that a
+    note reference never appears where a figure belongs.
+    """
+    path = FIXTURES_DIR / "synthetic_unruled_profit_and_loss.pdf"
+    with pdfplumber.open(path) as pdf:
+        page = pdf.pages[0]
+        assert page.extract_table() is None  # no ruling lines, same premise as the balance sheet fixture
+
+        # Pin the premise of the fixture itself: under the normal recurrence
+        # fraction this page's notes column really is unrecognized, and the
+        # resulting contention is what the recovery pass has to resolve. If
+        # a future geometry change made this 0, the fixture would still pass
+        # its value assertions below while no longer testing anything.
+        segments = [_split_row_into_segments(row) for row in _group_words_into_rows(page.extract_words())]
+        strict_anchors = _discover_column_anchors(segments)
+        assert _count_anchor_collisions(segments, strict_anchors) > 0, (
+            "fixture no longer reproduces the sparse-note collision it exists to pin"
+        )
+
+        grid = _extract_rows_by_coordinates(page)
+        assert grid is not None, "collision recovery failed to find a column layout for this page"
+
+    df = pd.DataFrame(grid, dtype=object)
+    sheet = extract_sheet_with_note_detection(df, "Statement of Profit and Loss (PDF)")
+
+    print("\n=== unruled P&L with a sparse notes column ===")
+    for item in sheet.line_items:
+        print(f"  {item.label:35s} {item.values}")
+
+    by_label = {item.label: item for item in sheet.line_items}
+
+    # The two rows that drive the ratios that first exposed this. Both carry
+    # a note reference, so both are rows where a figure could be displaced.
+    revenue = by_label["Revenue from Operations"]
+    assert 125000000.0 in revenue.values, revenue.values
+    assert 98000000.0 in revenue.values, revenue.values
+
+    cogs = by_label["Cost of Materials Consumed"]
+    assert 87500000.0 in cogs.values, cogs.values
+    assert 69000000.0 in cogs.values, cogs.values
+
+    # The core invariant. Every note reference in this fixture is a small
+    # integer in the teens or twenties; every real figure is at least six
+    # digits. A note reference standing in for a displaced figure is exactly
+    # what the bug produced, and reads as a valid number to everything
+    # downstream, so assert on the shape rather than trusting the totals.
+    noted_rows = {
+        "Revenue from Operations", "Other Income", "Cost of Materials Consumed",
+        "Changes in Inventories", "Employee Benefits Expense", "Finance Costs",
+        "Depreciation and Amortisation", "Other Expenses",
+    }
+    for label in noted_rows:
+        values = by_label[label].values
+        real_figures = [v for v in values if abs(v) >= 100000.0]
+        assert len(real_figures) == 2, f"{label}: expected both years' figures, got {values}"
+
+    # A row with no note at all still has to line up under the same columns.
+    total_income = by_label["Total Income"]
+    assert 126800000.0 in total_income.values, total_income.values
+    assert 99200000.0 in total_income.values, total_income.values
+
+    print("\nsparse-note-column checks passed.")
+
+
 def main():
     check_combined_statements()
     check_separate_files()
     check_audited_with_front_matter()
     check_unruled_table_coordinate_fallback()
     check_unruled_table_full_pipeline()
+    check_sparse_note_column_does_not_displace_a_year()
     print("\nAll PDF extraction checks passed.")
 
 

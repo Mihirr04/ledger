@@ -363,8 +363,98 @@ def build_unruled_balance_sheet():
     print(f"Wrote {path}")
 
 
+# --- Fixture 5: unruled P&L with a SPARSE notes column ---------------------
+
+# (label, note, value FY24, value FY23). Same unruled layout as fixture 4,
+# but the notes column is deliberately sparse: a note reference sits only
+# on the real line items and never on a subtotal, total or per-share row.
+# That is how Schedule III statements actually behave, and a P&L is mostly
+# totals, so the notes column here appears on roughly a third of the rows
+# rather than nearly all of them.
+#
+# That sparsity is the whole point. Column anchors are only recognized when
+# they recur across a minimum fraction of rows, and a notes column this
+# sparse falls under that fraction, so it is not recognized as a column at
+# all. Its references then bucket into whichever recognized column is
+# nearest, which is the first fiscal year's, and because notes sit to the
+# LEFT of the figures the reference reaches the cell first and the year's
+# real figure is the value that gets dropped. Revenue then reads as the
+# integer 18 rather than 12,50,00,000, which is still a perfectly parseable
+# number by the time it reaches the ratio panel: receivables/revenue days
+# comes out in the hundreds of thousands instead of ~40.
+#
+# Geometry matters as much as the data here: the note column has to be
+# nearer the first value column than the label column for the references to
+# land on a fiscal year rather than harmlessly back on the label, which is
+# what the shared _NOTE_X/_VALUE1_RIGHT_X spacing from fixture 4 gives.
+_UNRULED_PL_ROWS = [
+    ("Revenue from Operations", "18", "12,50,00,000", "9,80,00,000"),
+    ("Other Income", "19", "18,00,000", "12,00,000"),
+    ("Total Income", "", "12,68,00,000", "9,92,00,000"),
+    ("Cost of Materials Consumed", "20", "8,75,00,000", "6,90,00,000"),
+    ("Changes in Inventories", "21", "(48,00,000)", "(31,00,000)"),
+    ("Employee Benefits Expense", "22", "1,42,00,000", "1,15,00,000"),
+    ("Finance Costs", "23", "62,00,000", "51,00,000"),
+    ("Depreciation and Amortisation", "24", "38,00,000", "29,00,000"),
+    ("Other Expenses", "25", "1,05,00,000", "88,00,000"),
+    ("Total Expenses", "", "11,74,00,000", "9,42,00,000"),
+    ("Profit Before Exceptional Items", "", "94,00,000", "50,00,000"),
+    ("Exceptional Items", "", "-", "-"),
+    ("Profit Before Tax", "", "94,00,000", "50,00,000"),
+    ("Current Tax", "", "26,00,000", "14,00,000"),
+    ("Deferred Tax", "", "(2,00,000)", "(1,00,000)"),
+    ("Total Tax Expense", "", "24,00,000", "13,00,000"),
+    ("Profit for the Year", "", "70,00,000", "37,00,000"),
+    ("Earnings Per Share (Basic)", "", "14.00", "7.40"),
+    ("Earnings Per Share (Diluted)", "", "13.85", "7.32"),
+]
+
+
+def build_unruled_profit_and_loss():
+    path = FIXTURES_DIR / "synthetic_unruled_profit_and_loss.pdf"
+    c = canvas.Canvas(str(path), pagesize=A4)
+    _, height = A4
+    y = height - 72
+
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(_LABEL_X, y, "Statement of Profit and Loss")
+    y -= 18
+    c.setFont("Helvetica", 9)
+    c.drawString(_LABEL_X, y, "for the year ended 31 March 2024")
+    y -= 24
+
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(_LABEL_X, y, "Particulars")
+    c.drawString(_NOTE_X, y, "Notes")
+    # Kept short on purpose. A longer right-aligned header at _VALUE1_RIGHT_X
+    # would physically overlap the "Notes" heading at _NOTE_X and the two
+    # would extract as one run of interleaved characters, which is a
+    # different (and purely cosmetic) fixture defect that would obscure the
+    # sparse-note collision this fixture exists to pin down. Parses to the
+    # same FY24/FY23 labels as the balance sheet fixture, so the two merge
+    # into one Financials when extracted together.
+    c.drawRightString(_VALUE1_RIGHT_X, y, "31 Mar 2024")
+    c.drawRightString(_VALUE2_RIGHT_X, y, "31 Mar 2023")
+    y -= 18
+
+    c.setFont("Helvetica", 9)
+    for label, note, value1, value2 in _UNRULED_PL_ROWS:
+        bold = label.startswith("Total")
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", 9)
+        c.drawString(_LABEL_X, y, label)
+        if note:
+            c.drawString(_NOTE_X, y, note)
+        c.drawRightString(_VALUE1_RIGHT_X, y, value1)
+        c.drawRightString(_VALUE2_RIGHT_X, y, value2)
+        y -= 16
+
+    c.save()
+    print(f"Wrote {path}")
+
+
 if __name__ == "__main__":
     build_combined_statements()
     build_separate_statements()
     build_audited_with_front_matter()
     build_unruled_balance_sheet()
+    build_unruled_profit_and_loss()

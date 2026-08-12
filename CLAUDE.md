@@ -138,15 +138,29 @@ interim mechanism, see item 7 in the build plan below.
   two documents: one synthetic fixture and one real Nandan target's
   financials, used for local validation only, never committed. It's not
   guaranteed to generalize to every unruled layout, only validated against
-  those two so far. On the real document's Cash Flow statement
-  specifically, it scored lower than the whitespace-aligned strategy on
-  one page and lost the pick, and the whitespace-aligned result that won
-  instead has truncated labels and some front-matter text bleeding in
-  (unresolved as of this pass, flagged for follow-up rather than chased
-  further to avoid overfitting the fallback to one page's specifics). If a
-  statement genuinely can't be split into rows at all by any of the three
-  strategies, it's flagged under `needs_review` (`pdf_unresolved_pages`)
-  rather than guessed at, same as before.
+  those two so far. If a statement genuinely can't be split into rows at
+  all by any of the three strategies, it's flagged under `needs_review`
+  (`pdf_unresolved_pages`) rather than guessed at, same as before.
+- The previously recorded Cash Flow gap on that real document (coordinate
+  fallback losing the pick to the whitespace-aligned strategy, which then
+  produced truncated labels and front-matter bleed) is closed, but as a
+  side effect rather than by being chased directly. It was downstream of
+  the sparse-note-column collision bug below: collisions were destroying
+  enough of the coordinate strategy's output that it scored lower and lost
+  the pick. With collisions resolved it wins the page, and the labels come
+  out complete with no front-matter bleed. Column completeness on that
+  statement is still imperfect (several rows recover only one of the two
+  fiscal years), so this is narrowed, not fully solved.
+- Year headers are matched to value columns by exact column index
+  (`assign_years` in `src/parsing/year_assignment.py`). On a statement
+  whose fiscal-year header wraps across two physical lines, the wrapped
+  fragment can land in a column adjacent to the one holding that year's
+  figures, and the year is then reported in `unassigned_columns` rather
+  than populated. Seen on the real target's P&L for the comparative year:
+  the current year assigns correctly, the prior year does not, which
+  leaves trend deltas dormant. Refusing to guess is the intended
+  behavior here, but matching a header to a nearby value column would
+  recover a year the parse already has in hand.
 
 ## Style rules for this codebase
 
