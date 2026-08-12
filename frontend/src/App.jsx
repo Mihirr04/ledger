@@ -150,7 +150,8 @@ export default function App() {
               <h2>{summary.mode === "covenant" ? "Covenant check" : "Screening result"}</h2>
 
               <p className="meta">
-                {summary.years_analyzed.join(" to ")} &nbsp;|&nbsp; Trend data:{" "}
+                {summary.years_analyzed.join(" to ")} &nbsp;|&nbsp; Units:{" "}
+                <strong>{result.currency || "not stated"}</strong> &nbsp;|&nbsp; Trend data:{" "}
                 <TrendCoverage
                   status={summary.trend_status}
                   coverage={summary.trend_coverage}
@@ -163,6 +164,10 @@ export default function App() {
 
               {summary.ebitda_basis_note && (
                 <p className="provisional-note">{summary.ebitda_basis_note}</p>
+              )}
+
+              {result.currency_note && (
+                <p className="provisional-note">{result.currency_note}</p>
               )}
 
               <StatusStrip counts={summary.status_counts} />

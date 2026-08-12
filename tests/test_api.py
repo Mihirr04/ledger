@@ -48,7 +48,12 @@ def check_analyze_full_pipeline():
     body = resp.json()
 
     assert body["profile_id"] == "sample_co"
-    assert body["currency"] == "INR crore"
+    # These fixtures state no reporting unit, and the response says so
+    # rather than repeating the old unconditional "INR crore" default,
+    # which labelled every analysis regardless of what the document said.
+    assert body["currency"] is None, body["currency"]
+    assert body["currency_basis"] == "undeclared", body["currency_basis"]
+    assert body["currency_note"], "an unconfirmed unit must explain itself"
 
     risk_summary = body["risk_summary"]
     assert risk_summary is not None

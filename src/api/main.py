@@ -30,6 +30,7 @@ from profiles import PROFILES, get_profile
 from src.api.auth import require_auth
 from src.flagging import generate_risk_summary, generate_screening_summary
 from src.parsing.field_mapping import MappedSheet, map_raw
+from src.parsing.currency import resolve_currency
 from src.parsing.pdf_extract import extract_pdfs
 from src.parsing.raw_extract import RawSheet, extract_raw
 from src.parsing.year_assignment import CombinedAssignmentResult, assign_years_multi_sheet
@@ -129,7 +130,8 @@ def _extract_uploaded_files(
     # both culprits rather than just the name they fought over.
     sheet_origins: dict[str, str] = {}
     pdf_tmp_paths: list[tuple[Path, str]] = []
-    pdf_notes = {"statement_not_found": [], "unresolved_pages": [], "scanned_files": []}
+    pdf_notes = {"statement_not_found": [], "unresolved_pages": [], "scanned_files": [],
+                 "currency_declarations": []}
 
     try:
         for filename, content in file_payloads:
@@ -164,11 +166,23 @@ def _extract_uploaded_files(
 
         if pdf_tmp_paths:
             pdf_result = extract_pdfs([path for path, _ in pdf_tmp_paths])
+            # Everything the PDF layer reports names the file it came from,
+            # but it only ever saw the temp path this module spooled the
+            # upload to. Rekey to the original filename so the analyst is
+            # told which of their files is at issue, not a random temp name.
+            original_names = {path.name: name for path, name in pdf_tmp_paths}
+            for record in (
+                pdf_result.unresolved_pages
+                + pdf_result.scanned_files
+                + pdf_result.currency_declarations
+            ):
+                record["file"] = original_names.get(record.get("file"), record.get("file"))
             pdf_label = ", ".join(f"'{name}'" for _, name in pdf_tmp_paths)
             _add_sheets(raw_sheets, pdf_result.sheets, sheet_origins, f"the uploaded PDF(s) {pdf_label}")
             pdf_notes["statement_not_found"] = pdf_result.statement_not_found
             pdf_notes["unresolved_pages"] = pdf_result.unresolved_pages
             pdf_notes["scanned_files"] = pdf_result.scanned_files
+            pdf_notes["currency_declarations"] = pdf_result.currency_declarations
     finally:
         for tmp_path, _ in pdf_tmp_paths:
             tmp_path.unlink(missing_ok=True)
@@ -248,6 +262,7 @@ def _build_needs_review(
         "pdf_statements_not_found": pdf_notes["statement_not_found"],
         "pdf_unresolved_pages": pdf_notes["unresolved_pages"],
         "pdf_scanned_files": pdf_notes["scanned_files"],
+        "currency_declarations": pdf_notes["currency_declarations"],
     }
 
 
@@ -256,7 +271,7 @@ async def analyze(
     files: list[UploadFile] = File(...),
     profile_id: Optional[str] = Form(None),
     company_name: Optional[str] = Form(None),
-    currency: str = Form("INR crore"),
+    currency: Optional[str] = Form(None),
 ):
     """Analyze uploaded statements.
 
@@ -281,13 +296,18 @@ async def analyze(
     raw_sheets, pdf_notes = _extract_uploaded_files(file_payloads)
     mapped_sheets = map_raw(raw_sheets)
 
+    currency_result = resolve_currency(pdf_notes["currency_declarations"], currency)
+    resolved_currency = currency_result["currency"]
+
     if profile is not None:
         resolved_company_name = company_name or profile["company_name"]
     else:
         # Screening deliberately has no profile to take a name from, and the
         # statements are not a reliable source for one either.
         resolved_company_name = company_name or "Target company"
-    combined = assign_years_multi_sheet(mapped_sheets, raw_sheets, resolved_company_name, currency)
+    combined = assign_years_multi_sheet(
+        mapped_sheets, raw_sheets, resolved_company_name, resolved_currency or "unconfirmed"
+    )
 
     risk_summary = None
     if combined.financials is not None:
@@ -301,7 +321,10 @@ async def analyze(
         "profile_id": profile_id,
         "mode": "covenant" if profile is not None else "screening",
         "company_name": resolved_company_name,
-        "currency": currency,
+        "currency": resolved_currency,
+        "currency_basis": currency_result["currency_basis"],
+        "currency_note": currency_result["currency_note"],
+        "currency_declarations": pdf_notes["currency_declarations"],
         "risk_summary": risk_summary,
         "needs_review": _build_needs_review(mapped_sheets, raw_sheets, combined, pdf_notes),
     }

@@ -59,6 +59,7 @@ from typing import Optional, Union
 import pandas as pd
 import pdfplumber
 
+from .currency import parse_currency_declaration
 from .grid_extract import RawSheet, extract_sheet_with_note_detection
 
 # Human-readable sheet names for the three statement types this module
@@ -556,6 +557,7 @@ class PdfExtractionResult:
     statement_not_found: list[str] = field(default_factory=list)
     unresolved_pages: list[dict] = field(default_factory=list)
     scanned_files: list[dict] = field(default_factory=list)
+    currency_declarations: list[dict] = field(default_factory=list)
 
 
 # Below this many extractable characters across the whole document, a PDF
@@ -600,6 +602,7 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
     rows_by_statement: dict[str, list[list]] = {key: [] for key in STATEMENT_LABELS}
     unresolved_pages: list[dict] = []
     scanned_files: list[dict] = []
+    currency_declarations: list[dict] = []
     # Tracks which (file, page) pairs actually contributed rows to each
     # statement type, so a statement whose table extracted but produced no
     # usable line items (see below) can be flagged with real page numbers
@@ -618,6 +621,16 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
             if scanned is not None:
                 scanned_files.append(scanned)
                 continue
+
+            for page_number, page in enumerate(pdf.pages, start=1):
+                unit = parse_currency_declaration(page.extract_text() or "")
+                if unit is not None:
+                    currency_declarations.append({
+                        "file": path.name,
+                        "page": page_number,
+                        "unit": unit,
+                    })
+                    break
 
             boundaries = _find_boundaries(pdf, file_index)
             if not boundaries:
@@ -692,4 +705,5 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
         statement_not_found=statement_not_found,
         unresolved_pages=unresolved_pages,
         scanned_files=scanned_files,
+        currency_declarations=currency_declarations,
     )

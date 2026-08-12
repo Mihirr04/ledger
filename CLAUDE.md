@@ -176,6 +176,26 @@ expected to extend rather than bypass them:
 
 ## Known gaps to address next
 
+- Whitespace-aligned extraction shreds text on some layouts, and the
+  coordinate strategy refuses those pages rather than guess. Seen on a real
+  target's provisional statements: the coordinate strategy hit 17 and 14
+  unresolved column collisions, so `whitespace_aligned` won by default and
+  produced truncated labels (`Revenue from`, `Depreciation a`,
+  `Long-term borrowing`) plus rows split mid-word. Truncated labels do not
+  map to schema fields, so statements are found and years assigned while
+  half the line items go unmapped. Values that do survive are correct and
+  correctly year-aligned; the ones that do not are dropped rather than
+  mis-parsed, because a split like `1 ,62,17,921` fails numeric parsing
+  instead of yielding a wrong number. This is the largest remaining
+  extraction gap and it is a harder problem than the header matching that
+  preceded it: it needs the coordinate strategy to resolve collisions on
+  these layouts rather than decline them.
+- Units are read and reported but never converted (`src/parsing/currency.py`).
+  Two files declaring different units are reported as conflicting rather
+  than combined, but nothing rescales figures, so an analyst comparing an
+  absolute figure across two differently-denominated documents still has to
+  do that arithmetic. Conversion is only safe once unit detection is
+  trusted more broadly than the handful of declaration phrasings seen so far.
 - Screening thresholds in `src/screening.py` are not supervisor approved.
   Five carried over from a profile where they were already marked
   `"source": "convention"`, the rest are stated there for the first time.
