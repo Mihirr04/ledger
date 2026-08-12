@@ -11,6 +11,7 @@ column, blank-placeholder dashes, section header rows with no numbers, and
 fully blank spacer rows.
 """
 
+import csv
 from pathlib import Path
 
 import pandas as pd
@@ -141,6 +142,51 @@ def build_csv():
     print(f"Wrote {path}")
 
 
+def build_schedule_iii_no_ebitda_line():
+    """A P&L shaped the way Schedule III statements actually are.
+
+    Total Income, then expense lines, then Profit before Tax. There is no
+    EBITDA line and no operating profit line, because Schedule III does not
+    ask for one, which is the common case on real Indian statements rather
+    than an oddity. Nothing here maps to the ebitda field, so every EBITDA
+    based ratio depends on it being reconstructed from profit before tax,
+    finance costs and depreciation.
+
+    Balance sheet lines are included in the same sheet so debt/EBITDA has a
+    numerator, and the figures are chosen so the derived EBITDA lands
+    somewhere unambiguous rather than near a threshold boundary:
+      PBT 400 + finance costs 300 + depreciation 200 = 900
+      debt 1800 / 900 = 2.0x, comfortably inside the good band
+      900 / 300 finance costs = 3.0x interest coverage, on the good side
+      900 / 6000 revenue = 15% margin, good
+    All invented.
+    """
+    path = FIXTURES_DIR / "synthetic_schedule_iii_no_ebitda.csv"
+    rows = [
+        ["Particulars", "FY24"],
+        ["Revenue from operations", 6000],
+        ["Other income", 100],
+        ["Total Income", 6100],
+        ["Cost of materials consumed", 3600],
+        ["Employee benefits expense", 900],
+        ["Finance costs", 300],
+        ["Depreciation and amortisation expense", 200],
+        ["Other expenses", 700],
+        ["Total Expenses", 5700],
+        ["Profit before Tax", 400],
+        ["Profit for the year", 300],
+        ["Long-term borrowings", 1200],
+        ["Short-term borrowings", 600],
+        ["Inventories", 500],
+        ["Trade receivables", 700],
+        ["Trade payables", 400],
+    ]
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        csv.writer(handle).writerows(rows)
+    print(f"Wrote {path}")
+
+
 if __name__ == "__main__":
     build_xlsx()
     build_csv()
+    build_schedule_iii_no_ebitda_line()

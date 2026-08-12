@@ -21,6 +21,7 @@ export default function FocusList({ risks, emptyNote }) {
             <span className="focus-value">
               {typeof risk.value === "number" ? formatValue(risk.value) : risk.value}
             </span>
+            {risk.basis === "derived" && <span className="basis-chip">derived</span>}
           </div>
           {risk.pointer && <p className="focus-pointer">{risk.pointer}</p>}
         </li>

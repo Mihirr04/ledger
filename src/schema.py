@@ -33,6 +33,7 @@ class YearData:
     depreciation: Optional[float] = None
     ebit: Optional[float] = None
     interest_expense: Optional[float] = None
+    profit_before_tax: Optional[float] = None
     profit_after_tax: Optional[float] = None
 
     # Balance sheet: assets
@@ -68,6 +69,44 @@ class YearData:
         if self.goodwill is not None:
             tnw -= self.goodwill
         return tnw
+
+    def effective_ebitda(self) -> Optional[float]:
+        """EBITDA as reported, else derived from PBT + finance costs + depreciation.
+
+        Schedule III P&Ls commonly carry no EBITDA or operating profit line
+        at all: they run Total Income, then expense lines, then Profit
+        before Tax. Nothing is mappable to ebitda on such a statement, which
+        left every EBITDA-based ratio blank even though the figures needed
+        to reconstruct it were all sitting there parsed.
+
+        Derived only when all three inputs are actually present. A partial
+        derivation would be worse than no answer, since a missing finance
+        cost or depreciation line silently understates EBITDA rather than
+        failing, and understated EBITDA reads as worse leverage and thinner
+        coverage, which is exactly the kind of confidently wrong number the
+        rest of this pipeline refuses to produce.
+
+        Callers that show the result to an analyst should also read
+        ebitda_basis(), since a derived figure assumes no other
+        non-operating items are buried in the expense lines.
+        """
+        if self.ebitda is not None:
+            return self.ebitda
+        if (
+            self.profit_before_tax is not None
+            and self.interest_expense is not None
+            and self.depreciation is not None
+        ):
+            return self.profit_before_tax + self.interest_expense + self.depreciation
+        return None
+
+    def ebitda_basis(self) -> Optional[str]:
+        """"reported", "derived", or None when EBITDA is unavailable either way."""
+        if self.ebitda is not None:
+            return "reported"
+        if self.effective_ebitda() is not None:
+            return "derived"
+        return None
 
     def compute_total_debt(self) -> Optional[float]:
         """If total_debt not given, sum short + long term."""

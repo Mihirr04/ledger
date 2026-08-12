@@ -417,6 +417,22 @@ td.numeric {
   text-align: left;
 }
 
+/* Marks a figure the statement did not state, reconstructed from other
+   lines. Deliberately quiet: the number is real and usable, it just rests
+   on an assumption worth knowing about when comparing two targets. */
+.basis-chip {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  background: #eef2f7;
+  color: #4a5b6d;
+  font-size: 0.72rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
 .ratio-note {
   display: block;
   margin-top: 3px;

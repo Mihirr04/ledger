@@ -16,6 +16,8 @@ threshold breach and a template string in the profile.
 
 from typing import Optional
 
+from .ratios import DERIVED_EBITDA_NOTE, EBITDA_DEPENDENT_RATIOS
+
 from .screening import (
     PROVISIONAL_NOTE,
     SCREENING_POINTERS,
@@ -101,7 +103,16 @@ def _classify(ratio_name: str, value: Optional[float], thresholds: dict) -> str:
 
 
 def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False) -> dict:
-    """Classify every ratio in a single year against the threshold table."""
+    """Classify every ratio in a single year against the threshold table.
+
+    Ratios reading a reconstructed EBITDA are marked basis="derived". The
+    number is real and worth showing, but it rests on an assumption the
+    statement did not make (that nothing non-operating is buried in the
+    expense lines), and an analyst comparing two targets should be able to
+    see which of them stated EBITDA and which had it inferred.
+    """
+    ebitda_basis = year_ratios.get("_ebitda_basis")
+
     classifications = {}
     for ratio_name, value in year_ratios.items():
         if ratio_name.startswith("_"):
@@ -109,7 +120,10 @@ def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False)
         status = _classify(ratio_name, value, thresholds)
         if screening:
             status = _SCREENING_STATUS.get(status, status)
-        classifications[ratio_name] = {"value": value, "status": status}
+        entry = {"value": value, "status": status}
+        if ratio_name in EBITDA_DEPENDENT_RATIOS and value is not None and ebitda_basis:
+            entry["basis"] = ebitda_basis
+        classifications[ratio_name] = entry
     return classifications
 
 
@@ -197,14 +211,19 @@ def _summarize(
         status = classified["status"]
         if status in _NON_RANKING_STATUSES or SEVERITY_RANK.get(status, 0) < 1:
             continue
-        primary_risks.append({
+        risk = {
             "ratio": ratio_name,
             "value": classified["value"],
             "status": status,
             "severity": SEVERITY_RANK[status],
             "pointer": pointers.get(ratio_name, ""),
             "threshold_source": thresholds.get(ratio_name, {}).get("source", "convention"),
-        })
+        }
+        # Carried onto the finding too, not just the ratio table, since the
+        # findings list is what an analyst reads first and acts on.
+        if classified.get("basis"):
+            risk["basis"] = classified["basis"]
+        primary_risks.append(risk)
 
     # Sanity flag: negative tangible net worth stands on its own, with no
     # threshold behind it, so it is added directly rather than classified.
@@ -274,9 +293,13 @@ def _summarize(
     for classified in latest_classification.values():
         status_counts[classified["status"]] = status_counts.get(classified["status"], 0) + 1
 
+    ebitda_basis = latest_ratios.get("_ebitda_basis")
+
     return {
         "company_name": company_name,
         "mode": "screening" if screening else "covenant",
+        "ebitda_basis": ebitda_basis,
+        "ebitda_basis_note": DERIVED_EBITDA_NOTE if ebitda_basis == "derived" else None,
         "latest_year": latest_year,
         "years_analyzed": years_present,
         "ratio_panel": latest_classification,

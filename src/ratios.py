@@ -35,23 +35,49 @@ def _days(component: Optional[float], base: Optional[float]) -> Optional[float]:
     return ratio * 365
 
 
+# Ratios that read EBITDA, and so inherit whether it was reported on the
+# statement or derived from PBT + finance costs + depreciation. Listed here
+# so the flagging layer can mark them without re-deriving that knowledge.
+EBITDA_DEPENDENT_RATIOS = ("debt_to_ebitda", "interest_coverage", "dscr", "ebitda_margin")
+
+DERIVED_EBITDA_NOTE = (
+    "EBITDA was not stated on the P&L, so it is derived as profit before tax "
+    "plus finance costs plus depreciation and amortisation. That assumes no "
+    "other non-operating items sit inside the expense lines, so treat ratios "
+    "built on it as indicative and confirm against the notes."
+)
+
+
 def compute_year_ratios(year: YearData) -> dict:
     """Compute the full ratio panel for a single year."""
     tnw = year.tangible_net_worth()
     total_debt = year.compute_total_debt()
+    # Reported where the statement says so, otherwise reconstructed. See
+    # schema.effective_ebitda for why a partial reconstruction is refused.
+    ebitda = year.effective_ebitda()
 
     ratios = {
         # Leverage
         "debt_to_tnw": _safe_div(total_debt, tnw),
-        "debt_to_ebitda": _safe_div(total_debt, year.ebitda),
+        "debt_to_ebitda": _safe_div(total_debt, ebitda),
         "debt_to_assets": _safe_div(total_debt, year.total_assets),
 
         # Coverage
-        "interest_coverage": _safe_div(year.ebitda, year.interest_expense),
+        "interest_coverage": _safe_div(ebitda, year.interest_expense),
+        # Debt service is interest plus scheduled principal, and both are
+        # required. Falling back to whichever one was mapped used to look
+        # forgiving but produced a number that was not DSCR: with only
+        # interest known the denominator is the interest bill, so DSCR came
+        # out identical to interest coverage above and surfaced as a second
+        # finding restating the first. With only principal known it would
+        # understate debt service and overstate coverage, which is worse
+        # than blank. A missing input here leaves the ratio None, which the
+        # flagging layer reports as no data, correctly: the figure was not
+        # found on the statement rather than deliberately left unscored.
         "dscr": _safe_div(
-            year.ebitda,
-            (year.interest_expense or 0) + (year.scheduled_principal_repayment or 0)
-            if (year.interest_expense is not None or year.scheduled_principal_repayment is not None)
+            ebitda,
+            year.interest_expense + year.scheduled_principal_repayment
+            if (year.interest_expense is not None and year.scheduled_principal_repayment is not None)
             else None
         ),
 
@@ -68,7 +94,7 @@ def compute_year_ratios(year: YearData) -> dict:
         "payable_days": _days(year.payables, year.cogs),
 
         # Profitability
-        "ebitda_margin": _safe_div(year.ebitda, year.revenue),
+        "ebitda_margin": _safe_div(ebitda, year.revenue),
         "roce": _safe_div(
             year.ebit,
             (year.total_assets - year.current_liabilities) if (year.total_assets is not None and year.current_liabilities is not None) else None
@@ -86,6 +112,9 @@ def compute_year_ratios(year: YearData) -> dict:
 
     # Sanity flag: negative tangible net worth is a standalone red flag
     ratios["_tnw_negative"] = (tnw is not None and tnw <= 0)
+    # "reported" | "derived" | None, so the flagging layer can mark the
+    # ratios above that read EBITDA without re-deriving how it was obtained.
+    ratios["_ebitda_basis"] = year.ebitda_basis()
 
     return ratios
 
@@ -118,8 +147,9 @@ def compute_trend_ratios(latest: YearData, prior: YearData) -> dict:
         trends["cfo_growth"] = None
 
     # EBITDA-to-CFO conversion for latest year
-    if latest.ebitda is not None and latest.cash_from_operations is not None and latest.ebitda > 0:
-        trends["ebitda_to_cfo_conversion"] = latest.cash_from_operations / latest.ebitda
+    latest_ebitda = latest.effective_ebitda()
+    if latest_ebitda is not None and latest.cash_from_operations is not None and latest_ebitda > 0:
+        trends["ebitda_to_cfo_conversion"] = latest.cash_from_operations / latest_ebitda
     else:
         trends["ebitda_to_cfo_conversion"] = None
 
@@ -152,6 +182,19 @@ _TREND_INPUTS = {
 }
 
 
+def _input_present(year: YearData, field: str) -> bool:
+    """Whether a trend input is available, counting a derivable one as present.
+
+    Reading the raw attribute would report EBITDA as missing on any
+    statement that never stated it, even when it was reconstructed and the
+    trend could have been computed from it. That would send an analyst
+    hunting for a line the parser did not actually need.
+    """
+    if field == "ebitda":
+        return year.effective_ebitda() is not None
+    return getattr(year, field, None) is not None
+
+
 def _trend_coverage(trends: Optional[dict], latest: Optional[YearData], prior: Optional[YearData]) -> dict:
     """Report which trends computed, and name the missing inputs for the rest.
 
@@ -173,7 +216,7 @@ def _trend_coverage(trends: Optional[dict], latest: Optional[YearData], prior: O
         missing = []
         for input_field in _TREND_INPUTS.get(name, ()):
             for year in (latest, prior):
-                if year is not None and getattr(year, input_field, None) is None:
+                if year is not None and not _input_present(year, input_field):
                     missing.append(f"{input_field} ({year.fiscal_year})")
         unavailable.append({"trend": name, "missing_inputs": sorted(set(missing))})
 

@@ -32,12 +32,17 @@ export default function RatioTable({ ratioPanel, unclassifiedReasons }) {
             <th colSpan={3}>{group.label}</th>
           </tr>
           {group.rows.map((name) => {
-            const { value, status } = ratioPanel[name];
+            const { value, status, basis } = ratioPanel[name];
             const reason = unclassifiedReasons?.[name];
             return (
               <tr key={name} className={`status-row-${status}`}>
                 <td>
                   {formatRatioName(name)}
+                  {/* Only "derived" is marked. A reported figure is the
+                      normal case and needs no annotation; the point of the
+                      marker is that this one rests on an assumption the
+                      statement itself did not make. */}
+                  {basis === "derived" && <span className="basis-chip">derived</span>}
                   {reason && <span className="ratio-note">{reason}</span>}
                 </td>
                 <td className="numeric">{formatValue(value)}</td>

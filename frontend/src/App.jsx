@@ -161,6 +161,10 @@ export default function App() {
                 <p className="provisional-note">{summary.provisional_note}</p>
               )}
 
+              {summary.ebitda_basis_note && (
+                <p className="provisional-note">{summary.ebitda_basis_note}</p>
+              )}
+
               <StatusStrip counts={summary.status_counts} />
 
               <div className="ratios-header trend-detail-header">

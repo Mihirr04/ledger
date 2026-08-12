@@ -93,6 +93,20 @@ ALIAS_MAP: dict[str, str] = {
     "interest and finance charges": "interest_expense",
     "interest cost": "interest_expense",
 
+    # Profit before tax. Needed in its own right so EBITDA can be derived on
+    # a Schedule III P&L with no EBITDA line (see schema.effective_ebitda).
+    # Note how close these are to the profit-after-tax wording below: "profit
+    # before tax" scores 0.79 against "profit after tax", under the fuzzy
+    # threshold but not by much, and the two differ by one word that inverts
+    # the meaning. Both sets are listed exactly for that reason rather than
+    # left to similarity scoring.
+    "profit before tax": "profit_before_tax",
+    "profit before taxation": "profit_before_tax",
+    "profit loss before tax": "profit_before_tax",
+    "profit before tax for the year": "profit_before_tax",
+    "pbt": "profit_before_tax",
+    "profit before exceptional items and tax": "profit_before_tax",
+
     # Profit after tax
     "profit for the year": "profit_after_tax",
     "profit after tax": "profit_after_tax",

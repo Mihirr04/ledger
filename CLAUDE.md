@@ -226,15 +226,17 @@ expected to extend rather than bypass them:
   parses correctly but lands in no year, so the CFO trends stay dormant.
   Fixing this means making the two-page Cash Flow merge produce a
   consistent grid, not further loosening year matching.
-- `ebitda` is not mapped for a target whose P&L has no EBITDA or operating
-  profit line, which is the common Schedule III case: the statement runs
-  Total Income, expense lines, then Profit before Tax. Every ratio drawing
-  on EBITDA (Debt/EBITDA, interest coverage, DSCR, EBITDA margin,
-  EBITDA-to-CFO conversion) is therefore `n/a` on such a document, and no
-  alias table entry can fix it. It needs deriving EBITDA from the lines
-  that are present (PBT + finance costs + depreciation, or Total Income
-  minus operating expenses), which is a computation-layer change and a
-  decision about which definition Nandan wants, not a parsing change.
+- EBITDA is derived when a statement does not state it, as profit before
+  tax plus finance costs plus depreciation, and only when all three are
+  mapped (`schema.effective_ebitda`). Ratios reading a derived figure are
+  marked `basis: "derived"` and the summary carries the caveat, since the
+  reconstruction assumes no other non-operating items sit inside the
+  expense lines. Two things to keep in mind when reading those ratios:
+  interest coverage becomes arithmetically constrained, because deriving
+  EBITDA from finance costs makes it `1 + (PBT + depreciation) / finance
+  costs`, so it cannot fall below 1 while PBT is positive and is pinned
+  near 1 when PBT is small; and a derived EBITDA is only as good as the
+  assumption above, so it is indicative rather than confirmatory.
 
 ## Style rules for this codebase
 
