@@ -64,6 +64,20 @@ input[type="file"] {
   padding: 6px;
 }
 
+/* The list, not the input's own caption, is the record of what will be
+   screened. Clearing the input after each pick (so the same filename can be
+   picked again) leaves that caption reading "No file chosen", so this
+   header has to carry the count plainly. */
+.file-list-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #333;
+}
+
 .file-list {
   list-style: none;
   margin: 4px 0 0;
