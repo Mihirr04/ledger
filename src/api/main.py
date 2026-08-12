@@ -28,7 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from profiles import PROFILES, get_profile
 from src.api.auth import require_auth
-from src.flagging import generate_risk_summary
+from src.flagging import generate_risk_summary, generate_screening_summary
 from src.parsing.field_mapping import MappedSheet, map_raw
 from src.parsing.pdf_extract import extract_pdfs
 from src.parsing.raw_extract import RawSheet, extract_raw
@@ -224,32 +224,52 @@ def _build_needs_review(
 @app.post("/analyze")
 async def analyze(
     files: list[UploadFile] = File(...),
-    profile_id: str = Form(...),
+    profile_id: Optional[str] = Form(None),
     company_name: Optional[str] = Form(None),
     currency: str = Form("INR crore"),
 ):
+    """Analyze uploaded statements.
+
+    With no profile_id this runs first pass screening against general credit
+    convention, which is the default because it is what happens first: a
+    business arrives for consideration long before any terms are negotiated.
+    Passing a profile_id switches to checking against that company's
+    finalized covenants, which only means anything once those covenants
+    exist.
+    """
     if not files:
         raise HTTPException(400, "At least one file is required")
 
-    try:
-        profile = get_profile(profile_id)
-    except KeyError:
-        raise HTTPException(404, f"Unknown profile_id '{profile_id}'. Available: {list(PROFILES)}")
+    profile = None
+    if profile_id:
+        try:
+            profile = get_profile(profile_id)
+        except KeyError:
+            raise HTTPException(404, f"Unknown profile_id '{profile_id}'. Available: {list(PROFILES)}")
 
     file_payloads = [(upload.filename, await upload.read()) for upload in files]
     raw_sheets, pdf_notes = _extract_uploaded_files(file_payloads)
     mapped_sheets = map_raw(raw_sheets)
 
-    resolved_company_name = company_name or profile["company_name"]
+    if profile is not None:
+        resolved_company_name = company_name or profile["company_name"]
+    else:
+        # Screening deliberately has no profile to take a name from, and the
+        # statements are not a reliable source for one either.
+        resolved_company_name = company_name or "Target company"
     combined = assign_years_multi_sheet(mapped_sheets, raw_sheets, resolved_company_name, currency)
 
     risk_summary = None
     if combined.financials is not None:
         computed = compute_all(combined.financials)
-        risk_summary = generate_risk_summary(computed, profile)
+        if profile is not None:
+            risk_summary = generate_risk_summary(computed, profile)
+        else:
+            risk_summary = generate_screening_summary(computed, resolved_company_name)
 
     return {
         "profile_id": profile_id,
+        "mode": "covenant" if profile is not None else "screening",
         "company_name": resolved_company_name,
         "currency": currency,
         "risk_summary": risk_summary,

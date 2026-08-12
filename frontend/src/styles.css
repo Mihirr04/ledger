@@ -170,9 +170,30 @@ td.numeric {
   color: #fff;
 }
 
-.status-no_data {
+.status-good {
+  background: #e3f4e6;
+  color: #1e6b30;
+}
+
+.status-neutral {
+  background: #fff2d6;
+  color: #8a5a00;
+}
+
+.status-bad {
+  background: #fbe3e1;
+  color: #a3271e;
+}
+
+.status-no_data,
+.status-value_missing {
   background: #eee;
   color: #666;
+}
+
+.status-unclassified {
+  background: #eef2f7;
+  color: #4a5b6d;
 }
 
 .status-row-covenant_breach {
@@ -218,6 +239,185 @@ td.numeric {
   color: #555;
   font-size: 0.88rem;
   margin-top: 0;
+}
+
+/* Screening mode. The covenant path is deliberately quieter than the
+   primary upload control: it applies only after terms exist, so it should
+   not read as a step in the default flow. */
+.covenant-mode {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e5e5;
+}
+
+.covenant-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.92rem;
+  color: #333;
+  cursor: pointer;
+}
+
+.covenant-hint {
+  margin: 4px 0 0 24px;
+  font-size: 0.82rem;
+  color: #777;
+}
+
+.provisional-note {
+  margin: 6px 0 14px;
+  padding: 8px 10px;
+  background: #fff8e5;
+  border-left: 3px solid #d9a441;
+  font-size: 0.85rem;
+  color: #6b5220;
+}
+
+/* Status strip: the shape of the result before any single ratio is read. */
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 22px;
+}
+
+.status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 84px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid #e0e0e0;
+  background: #fafafa;
+}
+
+.status-cell .status-count {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.status-cell .status-name {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #666;
+}
+
+.status-cell.status-bad,
+.status-cell.status-red,
+.status-cell.status-covenant_breach {
+  background: #fdeceb;
+  border-color: #f0c4c0;
+}
+
+/* Ranked findings, the primary output of a screening run. */
+.focus-list {
+  margin: 0 0 26px;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: focus;
+}
+
+.focus-item {
+  counter-increment: focus;
+  padding: 12px 14px 12px 40px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid #e5e5e5;
+  background: #fff;
+  position: relative;
+}
+
+.focus-item::before {
+  content: counter(focus);
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  font-weight: 600;
+  color: #888;
+}
+
+.focus-item.focus-bad,
+.focus-item.focus-red,
+.focus-item.focus-covenant_breach {
+  border-left: 3px solid #c0392b;
+}
+
+.focus-item.focus-neutral,
+.focus-item.focus-amber {
+  border-left: 3px solid #d9a441;
+}
+
+.focus-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.focus-name {
+  font-weight: 600;
+}
+
+.focus-value {
+  color: #555;
+}
+
+.focus-pointer {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  color: #444;
+  line-height: 1.45;
+}
+
+.ratios-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ratios-header h3 {
+  margin-bottom: 6px;
+}
+
+.toggle-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.85rem;
+  color: #2a6ebb;
+  cursor: pointer;
+  text-decoration: underline;
+  width: auto;
+}
+
+.ratio-group-row th {
+  padding-top: 14px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #777;
+  text-align: left;
+}
+
+.ratio-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: #777;
+  line-height: 1.4;
+}
+
+/* Needs review stays available but visually secondary to the result. */
+.result-secondary {
+  opacity: 0.92;
+}
+
+.result-secondary h3 {
+  color: #555;
 }
 
 /* Trend coverage in the summary line. "partial" and "none" are read at a

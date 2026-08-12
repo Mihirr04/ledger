@@ -10,8 +10,8 @@ export default function FileUpload({ files, onChange, disabled }) {
   return (
     <div className="field">
       <span className="field-label">
-        Financial statements (.xlsx, .xls, .csv, .pdf &mdash; upload multiple files for P&amp;L /
-        Balance Sheet / Cash Flow split across separate files or pages)
+        Financial statements (.xlsx, .xls, .csv, .pdf). Upload multiple files if the
+        P&amp;L, balance sheet and cash flow are split across separate files or pages.
       </span>
       <input
         type="file"

@@ -46,10 +46,34 @@ export function formatValue(value) {
   return String(value);
 }
 
+// Screening uses good/neutral/bad, covenant checking keeps the traffic
+// light wording, since a colour there refers to an agreed threshold.
+// "Not scored" and "No data" are distinct: the first is a deliberate
+// decision not to judge a ratio without sector context, the second is a
+// figure the parser never recovered. Collapsing them would hide a parsing
+// problem behind what looks like a design choice.
 export const STATUS_LABELS = {
   green: "Green",
   amber: "Amber",
   red: "Red",
   covenant_breach: "Covenant Breach",
-  no_data: "No Data",
+  good: "Good",
+  neutral: "Neutral",
+  bad: "Bad",
+  unclassified: "Not scored",
+  value_missing: "No data",
+  no_data: "No data",
 };
+
+// Display grouping for the ratio table. Order within a group follows the
+// order they are computed in src/ratios.py.
+export const RATIO_GROUPS = [
+  { label: "Leverage", ratios: ["debt_to_tnw", "debt_to_ebitda", "debt_to_assets"] },
+  { label: "Coverage", ratios: ["interest_coverage", "dscr"] },
+  { label: "Liquidity", ratios: ["current_ratio", "quick_ratio"] },
+  {
+    label: "Working capital",
+    ratios: ["inventory_days", "receivable_days", "payable_days", "cash_conversion_cycle"],
+  },
+  { label: "Profitability", ratios: ["ebitda_margin", "roce"] },
+];

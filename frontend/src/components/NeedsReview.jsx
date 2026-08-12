@@ -29,8 +29,8 @@ export default function NeedsReview({ needsReview }) {
   return (
     <div className="needs-review">
       <p className="needs-review-note">
-        Read-only. To fix any of the below, correct the source file and re-upload &mdash;
-        there's no in-app editing yet.
+        Read only. To fix any of the below, correct the source file and re-upload.
+        There is no in-app editing yet.
       </p>
 
       {totalItems === 0 && <p className="empty-note">Nothing needs review.</p>}

@@ -3,10 +3,10 @@ import { AuthError, analyze, clearCredentials, fetchProfiles, setCredentials } f
 import CompanyPicker from "./components/CompanyPicker.jsx";
 import FileUpload from "./components/FileUpload.jsx";
 import RatioTable from "./components/RatioTable.jsx";
-import PrimaryRisks from "./components/PrimaryRisks.jsx";
-import DiligenceChecklist from "./components/DiligenceChecklist.jsx";
+import FocusList from "./components/FocusList.jsx";
 import NeedsReview from "./components/NeedsReview.jsx";
 import TrendCoverage from "./components/TrendCoverage.jsx";
+import StatusStrip from "./components/StatusStrip.jsx";
 import LoginGate from "./components/LoginGate.jsx";
 
 export default function App() {
@@ -17,11 +17,16 @@ export default function App() {
   const [authError, setAuthError] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [profilesError, setProfilesError] = useState(null);
+  // Empty means screening, which is the default path. A profile is only
+  // chosen once covenants have actually been negotiated for that company.
   const [selectedProfileId, setSelectedProfileId] = useState("");
+  const [covenantMode, setCovenantMode] = useState(false);
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [analyzeError, setAnalyzeError] = useState(null);
   const [result, setResult] = useState(null);
+  const [showAllRatios, setShowAllRatios] = useState(false);
+  const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   function loadProfiles() {
     fetchProfiles()
@@ -29,7 +34,6 @@ export default function App() {
         setNeedsAuth(false);
         setAuthError(null);
         setProfiles(data);
-        if (data.length > 0) setSelectedProfileId(data[0].id);
       })
       .catch((err) => {
         if (err instanceof AuthError) {
@@ -51,15 +55,21 @@ export default function App() {
 
   async function handleAnalyze(e) {
     e.preventDefault();
-    if (files.length === 0 || !selectedProfileId) return;
+    if (files.length === 0) return;
+    if (covenantMode && !selectedProfileId) return;
 
     setLoading(true);
     setAnalyzeError(null);
     setResult(null);
 
     try {
-      const data = await analyze({ files, profileId: selectedProfileId });
+      const data = await analyze({
+        files,
+        profileId: covenantMode ? selectedProfileId : null,
+      });
       setResult(data);
+      setShowAllRatios(false);
+      setShowNeedsReview(false);
     } catch (err) {
       if (err instanceof AuthError) {
         clearCredentials();
@@ -77,71 +87,131 @@ export default function App() {
     return <LoginGate onSubmit={handleLogin} error={authError} />;
   }
 
+  const summary = result?.risk_summary;
+  const reviewCount = result ? countReviewItems(result.needs_review) : 0;
+
   return (
     <div className="page">
       <header>
         <h1>Ledger</h1>
-        <p className="subtitle">First-pass credit diligence on target company financials.</p>
+        <p className="subtitle">First pass credit screening on target company financials.</p>
       </header>
 
       {profilesError && <div className="banner banner-error">{profilesError}</div>}
 
       <form className="analyze-form" onSubmit={handleAnalyze}>
-        <CompanyPicker
-          profiles={profiles}
-          selectedProfileId={selectedProfileId}
-          onChange={setSelectedProfileId}
-          disabled={loading}
-        />
         <FileUpload files={files} onChange={setFiles} disabled={loading} />
-        <button type="submit" disabled={loading || files.length === 0 || !selectedProfileId}>
-          {loading ? "Analyzing..." : "Analyze"}
+
+        <button
+          type="submit"
+          disabled={loading || files.length === 0 || (covenantMode && !selectedProfileId)}
+        >
+          {loading ? "Screening..." : covenantMode ? "Check covenants" : "Screen"}
         </button>
+
+        <div className="covenant-mode">
+          <label className="covenant-toggle">
+            <input
+              type="checkbox"
+              checked={covenantMode}
+              onChange={(e) => setCovenantMode(e.target.checked)}
+              disabled={loading}
+            />
+            Check against finalized covenant terms
+          </label>
+          <p className="covenant-hint">
+            Only for a company whose covenants Nandan has already negotiated. Leave this off
+            to screen a new target against general credit convention.
+          </p>
+          {covenantMode && (
+            <CompanyPicker
+              profiles={profiles}
+              selectedProfileId={selectedProfileId}
+              onChange={setSelectedProfileId}
+              disabled={loading}
+            />
+          )}
+        </div>
       </form>
 
       {analyzeError && <div className="banner banner-error">{analyzeError}</div>}
 
       {result && (
         <div className="results">
-          <section>
-            <h2>
-              Risk Summary &mdash; {result.risk_summary?.company_name || result.company_name}
-            </h2>
-            {result.risk_summary ? (
-              <>
-                <p className="meta">
-                  Latest FY: <strong>{result.risk_summary.latest_year}</strong> &nbsp;|&nbsp;
-                  Years analyzed: {result.risk_summary.years_analyzed.join(", ")} &nbsp;|&nbsp;
-                  Trend data:{" "}
-                  <TrendCoverage
-                    status={result.risk_summary.trend_status}
-                    coverage={result.risk_summary.trend_coverage}
-                  />
-                </p>
+          {summary && !summary.error ? (
+            <section className="result-main">
+              <h2>{summary.mode === "covenant" ? "Covenant check" : "Screening result"}</h2>
 
-                <h3>Ratio Panel</h3>
-                <RatioTable ratioPanel={result.risk_summary.ratio_panel} />
-
-                <h3>Primary Risks</h3>
-                <PrimaryRisks risks={result.risk_summary.primary_risks} />
-
-                <h3>Diligence Checklist</h3>
-                <DiligenceChecklist items={result.risk_summary.diligence_checklist} />
-              </>
-            ) : (
-              <p className="empty-note">
-                No ratio panel could be produced &mdash; none of the uploaded sheets had a
-                parseable fiscal year header. See Needs Review below.
+              <p className="meta">
+                {summary.years_analyzed.join(" to ")} &nbsp;|&nbsp; Trend data:{" "}
+                <TrendCoverage
+                  status={summary.trend_status}
+                  coverage={summary.trend_coverage}
+                />
               </p>
-            )}
-          </section>
 
-          <section>
-            <h2>Needs Review</h2>
-            <NeedsReview needsReview={result.needs_review} />
+              {summary.provisional_note && (
+                <p className="provisional-note">{summary.provisional_note}</p>
+              )}
+
+              <StatusStrip counts={summary.status_counts} />
+
+              <h3>What to look at first</h3>
+              <FocusList
+                risks={summary.primary_risks}
+                emptyNote="Nothing scored worse than good on the ratios that could be computed. Check the needs review section below before treating that as a clean result."
+              />
+
+              <div className="ratios-header">
+                <h3>All ratios</h3>
+                <button
+                  type="button"
+                  className="toggle-button"
+                  onClick={() => setShowAllRatios((v) => !v)}
+                >
+                  {showAllRatios ? "hide" : "show"}
+                </button>
+              </div>
+              {showAllRatios && (
+                <RatioTable
+                  ratioPanel={summary.ratio_panel}
+                  unclassifiedReasons={summary.unclassified_reasons}
+                />
+              )}
+            </section>
+          ) : (
+            <section className="result-main">
+              <h2>No result</h2>
+              <p className="empty-note">
+                No ratio panel could be produced. None of the uploaded sheets had a fiscal
+                year that could be matched to its figures. See needs review below.
+              </p>
+            </section>
+          )}
+
+          <section className="result-secondary">
+            <div className="ratios-header">
+              <h3>Needs review ({reviewCount})</h3>
+              <button
+                type="button"
+                className="toggle-button"
+                onClick={() => setShowNeedsReview((v) => !v)}
+              >
+                {showNeedsReview ? "hide" : "show"}
+              </button>
+            </div>
+            {showNeedsReview && <NeedsReview needsReview={result.needs_review} />}
           </section>
         </div>
       )}
     </div>
+  );
+}
+
+function countReviewItems(needsReview) {
+  if (!needsReview) return 0;
+  return Object.values(needsReview).reduce(
+    (total, value) => total + (Array.isArray(value) ? value.length : 0),
+    0
   );
 }

@@ -59,7 +59,9 @@ export async function analyze({ files, profileId, companyName, currency }) {
   for (const file of files) {
     formData.append("files", file);
   }
-  formData.append("profile_id", profileId);
+  // Omitted entirely for screening. Sending an empty string would reach the
+  // backend as a falsy profile id rather than as no profile at all.
+  if (profileId) formData.append("profile_id", profileId);
   if (companyName) formData.append("company_name", companyName);
   if (currency) formData.append("currency", currency);
 

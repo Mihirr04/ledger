@@ -2,15 +2,39 @@
 
 ## What this is
 
-An internal tool for Nandan Growth Fund (Cat II AIF) that automates the first-pass
-credit analysis of potential investee companies. The analyst uploads financials
-(Excel/CSV or text-based PDF) and picks a company profile from a dropdown. The
-tool computes a full ratio panel, flags breaches against company-specific
-covenants, and produces a ranked risk summary with a deduplicated diligence
-checklist.
+An internal tool for Nandan Growth Fund (Cat II AIF) that automates the
+first-pass credit screening of potential investee companies. The analyst
+uploads financials (Excel/CSV or text-based PDF) and gets back a ratio panel,
+a ranked list of what to scrutinise, and the questions to take back to the
+target.
 
 The goal is to compress the manual "what ratios do we compute, what looks wrong,
 what should we ask the target next" loop that currently happens by hand.
+
+## Two modes, and which one is the point
+
+**Screening is the default and the primary use case.** A business arrives for
+consideration, no deal exists, no covenants have been negotiated, and the
+question is which parts of the business need scrutiny before Nandan proceeds.
+This path takes no company profile at all, judges ratios against general credit
+convention (`src/screening.py`), and applies the trend flags unchanged, since
+none of them reference a covenant. Requiring a profile here would be wrong on
+its own terms: it would imply terms exist at a point where they do not.
+
+**Covenant checking is secondary and comes later.** Once Nandan has actually
+negotiated terms for a company, `POST /analyze` with a `profile_id` checks the
+same financials against that company's real thresholds, and only this mode can
+produce a `covenant_breach`. The UI labels it "Check against finalized covenant
+terms" so it cannot be mistaken for part of initial screening.
+
+The separation is load bearing in two directions. Analytically, a covenant
+ceiling is a number agreed with one counterparty, so reusing it to judge a
+different target is simply the wrong yardstick: 46 receivable days screens as
+neutral for a new target and is a breach of Banana Club's negotiated 45 day
+ceiling, and both readings are correct in their own mode. Practically, real
+covenant numbers live only in gitignored profiles, so generic thresholds had to
+be stated independently rather than copied across, or a committed public file
+would carry real deal terms.
 
 ## Current status
 
@@ -51,9 +75,13 @@ interim mechanism, see item 7 in the build plan below.
   header text, feeding straight into `Financials`/`YearData`.
 - `src/api/` — thin FastAPI wrapper (`POST /analyze`, `GET /profiles`) plus
   a shared-credential HTTP Basic auth gate, no-op unless configured.
-- `frontend/` — minimal React app (company picker, multi-file upload,
-  color-coded ratio table, risk list, diligence checklist, read-only
-  needs-review section). All state in-memory, no persistence.
+- `src/screening.py` — generic credit convention thresholds, unscored-ratio
+  reasons and screening diligence pointers. Committed, unlike `profiles/`,
+  because it carries no deal information.
+- `frontend/` — minimal React app, screening first: upload, status strip,
+  ranked "what to look at first" list, collapsible grouped ratio table, and
+  a collapsed secondary needs-review section. The covenant profile picker is
+  behind an off-by-default toggle. All state in-memory, no persistence.
 - `tests/` — full pipeline verified end-to-end on synthetic fixtures only,
   from raw file bytes through to the risk summary, plus the HTTP and auth
   surfaces. Note these are plain scripts (`check_*` functions called from
@@ -116,8 +144,10 @@ expected to extend rather than bypass them:
    than a silent guess. Fiscal-year assignment from parsed header text, not
    assumed column order.
 3. **FastAPI wrapper** — DONE. Thin routing layer, no business logic.
-4. **React frontend** — DONE. Company picker, upload, ratio table with
-   color-coded flags, risk summary panel, read-only needs-review section.
+4. **React frontend** — DONE. Screening-first layout: upload, status strip,
+   ranked findings with their diligence questions, collapsible grouped ratio
+   table, needs-review kept available but visually secondary. Covenant
+   checking sits behind an off-by-default toggle.
 5. **Deployment** — DONE. Railway, both services behind a shared HTTP Basic
    auth gate.
 6. **Text-based PDF parsing** — DONE. pdfplumber for tables: ruled-line
@@ -146,10 +176,20 @@ expected to extend rather than bypass them:
 
 ## Known gaps to address next
 
-- `[no_data]` label in flagging output is misleading for ratios without
-  thresholds defined. Should split into `[value_missing]` vs `[unclassified]`.
-- `ebitda_margin` needs a profile-specific expectation to be useful; the
-  sample profile doesn't set one.
+- Screening thresholds in `src/screening.py` are not supervisor approved.
+  Five carried over from a profile where they were already marked
+  `"source": "convention"`, the rest are stated there for the first time.
+  Screening makes them the primary output rather than a secondary
+  annotation, so this matters more than it did: the UI carries a
+  provisional note until the review happens, and that note should come
+  out only when it has.
+- Sector-aware thresholds are the main v2 item. `inventory_days`,
+  `payable_days` and `cash_conversion_cycle` are deliberately left
+  unscored because a single cross-sector cutoff would misfire more often
+  than it would help: reasonable inventory days differ by an order of
+  magnitude between a manufacturer, a trading business and a services
+  business. Sector tagging would let all three be scored, and it is the
+  first thing that would make screening materially sharper.
 - `baseline_ratios_at_close` in a profile is intentionally empty by default.
   Populate from term sheet historical financials when available.
 - Convention-based thresholds in a real profile need supervisor sign-off,

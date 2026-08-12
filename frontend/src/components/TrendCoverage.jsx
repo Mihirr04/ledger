@@ -18,7 +18,7 @@ export default function TrendCoverage({ status, coverage }) {
   if (status === "none" || computed.length === 0) {
     return (
       <span className="trend-status trend-none">
-        none{coverage.reason ? ` — ${coverage.reason}` : ""}
+        none{coverage.reason ? `. ${coverage.reason}` : ""}
       </span>
     );
   }
@@ -32,7 +32,7 @@ export default function TrendCoverage({ status, coverage }) {
       partial ({computed.length} of {total})
       <span className="trend-detail">
         {" "}
-        &mdash; not computed:{" "}
+        not computed:{" "}
         {unavailable
           .map((item) => {
             const name = TREND_LABELS[item.trend] || item.trend;

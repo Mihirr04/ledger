@@ -16,66 +16,100 @@ threshold breach and a template string in the profile.
 
 from typing import Optional
 
+from .screening import (
+    PROVISIONAL_NOTE,
+    SCREENING_POINTERS,
+    SCREENING_THRESHOLDS,
+    UNCLASSIFIED_RATIOS,
+)
 
-# Severity ordering — used to rank primary risks in the summary output.
-# Higher number = more severe.
+
+# Severity ordering, used to rank primary risks in the summary output.
+# Higher number means more severe. Screening statuses (good/neutral/bad) and
+# covenant statuses (green/amber/red/covenant_breach) rank on the same scale
+# so the ranking and checklist code is shared between the two modes. Only
+# covenant mode can produce covenant_breach, since a breach is meaningless
+# before terms have been agreed.
 SEVERITY_RANK = {
     "green": 0,
+    "good": 0,
     "amber": 1,
+    "neutral": 1,
     "red": 2,
+    "bad": 2,
     "covenant_breach": 3,
 }
+
+# Statuses that carry no judgment, and so are never ranked or surfaced as a
+# risk. Kept distinct from each other on purpose: "no value could be parsed"
+# and "deliberately not scored" look identical to an analyst if both render
+# as no data, but the first is a parsing problem to chase and the second is
+# a considered decision not to judge.
+_NON_RANKING_STATUSES = ("value_missing", "unclassified")
+
+# Screening presents good/neutral/bad rather than the traffic light wording,
+# because at screening time there is no covenant for a colour to refer to.
+_SCREENING_STATUS = {"green": "good", "amber": "neutral", "red": "bad"}
 
 
 def _classify(ratio_name: str, value: Optional[float], thresholds: dict) -> str:
     """Classify a single ratio value against its threshold config.
 
-    Returns one of: 'green', 'amber', 'red', 'covenant_breach', 'no_data'.
+    Returns one of: 'green', 'amber', 'red', 'covenant_breach',
+    'value_missing', 'unclassified'.
 
     Threshold configs come in two shapes depending on ratio direction:
       - 'higher is worse' (leverage, days): green_below / amber_below defined
       - 'lower is worse' (coverage, liquidity, profitability): red_below /
         amber_below defined
+
+    Screening configs use good_below/neutral_below and bad_below/
+    neutral_below for the same two shapes; both spellings are accepted so a
+    threshold table reads in the vocabulary of the mode it belongs to.
     """
     if value is None:
-        return "no_data"
+        return "value_missing"
 
     config = thresholds.get(ratio_name)
     if config is None:
-        return "no_data"
+        return "unclassified"
 
     is_covenant = config.get("source") == "covenant"
 
+    upper_good = config.get("green_below", config.get("good_below"))
+    lower_bad = config.get("red_below", config.get("bad_below"))
+    middle = config.get("amber_below", config.get("neutral_below"))
+
     # Higher-is-worse ratios
-    if "green_below" in config:
-        if value < config["green_below"]:
+    if upper_good is not None:
+        if value < upper_good:
             return "green"
-        if value < config["amber_below"]:
+        if middle is not None and value < middle:
             return "amber"
-        # At or above amber_below threshold
+        # At or above the middle threshold
         return "covenant_breach" if is_covenant else "red"
 
     # Lower-is-worse ratios
-    if "red_below" in config:
-        if value < config["red_below"]:
+    if lower_bad is not None:
+        if value < lower_bad:
             return "covenant_breach" if is_covenant else "red"
-        if value < config["amber_below"]:
+        if middle is not None and value < middle:
             return "amber"
         return "green"
 
-    return "no_data"
+    return "unclassified"
 
 
-def _classify_year(year_ratios: dict, thresholds: dict) -> dict:
-    """Classify every ratio in a single year against the profile thresholds."""
+def _classify_year(year_ratios: dict, thresholds: dict, screening: bool = False) -> dict:
+    """Classify every ratio in a single year against the threshold table."""
     classifications = {}
     for ratio_name, value in year_ratios.items():
         if ratio_name.startswith("_"):
             continue  # internal flags like _tnw_negative
-        classifications[ratio_name] = {
-            "value": value,
-            "status": _classify(ratio_name, value, thresholds),
-        }
+        status = _classify(ratio_name, value, thresholds)
+        if screening:
+            status = _SCREENING_STATUS.get(status, status)
+        classifications[ratio_name] = {"value": value, "status": status}
     return classifications
 
 
@@ -110,7 +144,7 @@ def _extract_trend_flags(trends: Optional[dict], pointers: dict) -> list[dict]:
                 "pointer": pointers.get("revenue_vs_cfo", ""),
             })
 
-    # EBITDA-to-CFO conversion — persistent gap flags aggressive accounting
+    # EBITDA to CFO conversion, a persistent gap flags aggressive accounting
     conv = trends.get("ebitda_to_cfo_conversion")
     if conv is not None and conv < 0.6:
         flags.append({
@@ -133,59 +167,75 @@ def _extract_trend_flags(trends: Optional[dict], pointers: dict) -> list[dict]:
     return flags
 
 
-def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
-    """
-    Main entry point. Takes output of ratios.compute_all() plus a company
-    profile, returns the full risk summary the analyst sees.
-    """
-    thresholds = profile.get("thresholds", {})
-    pointers = profile.get("diligence_pointers", {})
+def _summarize(
+    computed_ratios: dict,
+    thresholds: dict,
+    pointers: dict,
+    screening: bool,
+    company_name: Optional[str],
+) -> dict:
+    """Shared body of both modes.
 
-    # Classify latest year
+    Screening and covenant checking differ only in which threshold table and
+    pointer text they read, and in whether a breach status can be produced at
+    all. The ranking, deduplication and trend handling are identical, so they
+    live here once rather than being forked and drifting apart.
+    """
     years_present = computed_ratios["years_present"]
     if not years_present:
         return {"error": "No fiscal year data present"}
 
     latest_year = years_present[-1]
     latest_ratios = computed_ratios["by_year"][latest_year]
-    latest_classification = _classify_year(latest_ratios, thresholds)
+    latest_classification = _classify_year(latest_ratios, thresholds, screening=screening)
 
-    # Collect primary risks — all amber, red, and covenant_breach items
+    worst_status = "bad" if screening else "red"
+
+    # Collect primary risks: everything carrying a judgment worse than good.
     primary_risks = []
     for ratio_name, classified in latest_classification.items():
         status = classified["status"]
-        if status in ("amber", "red", "covenant_breach"):
-            primary_risks.append({
-                "ratio": ratio_name,
-                "value": classified["value"],
-                "status": status,
-                "severity": SEVERITY_RANK[status],
-                "pointer": pointers.get(ratio_name, ""),
-                "threshold_source": thresholds.get(ratio_name, {}).get("source", "convention"),
-            })
+        if status in _NON_RANKING_STATUSES or SEVERITY_RANK.get(status, 0) < 1:
+            continue
+        primary_risks.append({
+            "ratio": ratio_name,
+            "value": classified["value"],
+            "status": status,
+            "severity": SEVERITY_RANK[status],
+            "pointer": pointers.get(ratio_name, ""),
+            "threshold_source": thresholds.get(ratio_name, {}).get("source", "convention"),
+        })
 
-    # Sanity-flag: negative TNW is always a red flag
+    # Sanity flag: negative tangible net worth stands on its own, with no
+    # threshold behind it, so it is added directly rather than classified.
     if latest_ratios.get("_tnw_negative"):
         primary_risks.append({
             "ratio": "tangible_net_worth",
             "value": "negative",
-            "status": "red",
-            "severity": SEVERITY_RANK["red"],
-            "pointer": "Tangible net worth is negative — intangibles and goodwill exceed equity. "
-                      "Verify whether recent write-downs or accumulated losses have eroded book value. "
-                      "This changes the Debt/TNW analysis fundamentally — leverage cannot be assessed "
-                      "against tangible equity.",
+            "status": worst_status,
+            "severity": SEVERITY_RANK[worst_status],
+            "pointer": pointers.get(
+                "tangible_net_worth",
+                "Tangible net worth is negative, meaning intangibles and goodwill exceed "
+                "equity. Verify whether write downs or accumulated losses eroded book "
+                "value. Leverage measured against tangible equity cannot be interpreted "
+                "until this is resolved.",
+            ),
             "threshold_source": "sanity_check",
         })
 
-    # Trend flags (only if 2+ years)
+    # Trend flags (only if 2+ years). These need no threshold table and no
+    # covenant, which is exactly why they carry their full weight during
+    # screening: they read the direction the business is moving, which is
+    # available from the statements alone.
     trend_flags = _extract_trend_flags(computed_ratios.get("trends"), pointers)
     for tf in trend_flags:
+        status = _SCREENING_STATUS.get(tf["status"], tf["status"]) if screening else tf["status"]
         primary_risks.append({
             "ratio": tf["flag"],
             "value": tf["detail"],
-            "status": tf["status"],
-            "severity": SEVERITY_RANK[tf["status"]],
+            "status": status,
+            "severity": SEVERITY_RANK[status],
             "pointer": tf["pointer"],
             "threshold_source": "trend_analysis",
         })
@@ -193,7 +243,7 @@ def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
     # Rank by severity, highest first
     primary_risks.sort(key=lambda r: -r["severity"])
 
-    # Build diligence checklist — deduplicated set of pointers from top risks
+    # Build diligence checklist, deduplicated set of pointers from top risks
     diligence_checklist = []
     seen_pointers = set()
     for risk in primary_risks:
@@ -218,14 +268,73 @@ def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
     else:
         trend_status = "full"
 
+    # Counts for the status strip at the top of the screening result, so the
+    # shape of the answer is readable before any individual ratio is.
+    status_counts: dict[str, int] = {}
+    for classified in latest_classification.values():
+        status_counts[classified["status"]] = status_counts.get(classified["status"], 0) + 1
+
     return {
-        "company_name": profile.get("company_name"),
+        "company_name": company_name,
+        "mode": "screening" if screening else "covenant",
         "latest_year": latest_year,
         "years_analyzed": years_present,
         "ratio_panel": latest_classification,
+        "status_counts": status_counts,
         "primary_risks": primary_risks,
         "diligence_checklist": diligence_checklist,
         "trend_data_available": bool(computed_trends),
         "trend_status": trend_status,
         "trend_coverage": coverage,
     }
+
+
+def generate_screening_summary(computed_ratios: dict, company_name: Optional[str] = None) -> dict:
+    """Default entry point. First pass screening with no company profile.
+
+    This is what Nandan does first, when a business arrives for
+    consideration and no deal or covenant exists yet. Ratios are judged
+    against general credit convention, the trend flags apply unchanged
+    because none of them reference a covenant, and the output ranks which
+    areas need scrutiny before proceeding.
+
+    Deliberately takes no profile argument. Requiring one would imply terms
+    exist, and screening happens before that is true.
+    """
+    summary = _summarize(
+        computed_ratios,
+        thresholds=SCREENING_THRESHOLDS,
+        pointers=SCREENING_POINTERS,
+        screening=True,
+        company_name=company_name,
+    )
+    if "error" in summary:
+        return summary
+
+    summary["provisional_note"] = PROVISIONAL_NOTE
+    # Ratios shown but deliberately not scored, with the reason attached, so
+    # an unscored ratio reads as a decision rather than as a gap.
+    summary["unclassified_reasons"] = {
+        name: reason
+        for name, reason in UNCLASSIFIED_RATIOS.items()
+        if summary["ratio_panel"].get(name, {}).get("status") == "unclassified"
+    }
+    return summary
+
+
+def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
+    """Secondary entry point. Checks against a company's finalized covenants.
+
+    Only meaningful once Nandan has actually negotiated terms for this
+    company: the thresholds and pointer text come from that company's term
+    sheet, and a covenant_breach status refers to a specific agreed number.
+    Running this during initial screening would judge a target against
+    another company's deal.
+    """
+    return _summarize(
+        computed_ratios,
+        thresholds=profile.get("thresholds", {}),
+        pointers=profile.get("diligence_pointers", {}),
+        screening=False,
+        company_name=profile.get("company_name"),
+    )
