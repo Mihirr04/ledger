@@ -129,7 +129,7 @@ def _extract_uploaded_files(
     # both culprits rather than just the name they fought over.
     sheet_origins: dict[str, str] = {}
     pdf_tmp_paths: list[tuple[Path, str]] = []
-    pdf_notes = {"statement_not_found": [], "unresolved_pages": []}
+    pdf_notes = {"statement_not_found": [], "unresolved_pages": [], "scanned_files": []}
 
     try:
         for filename, content in file_payloads:
@@ -168,6 +168,7 @@ def _extract_uploaded_files(
             _add_sheets(raw_sheets, pdf_result.sheets, sheet_origins, f"the uploaded PDF(s) {pdf_label}")
             pdf_notes["statement_not_found"] = pdf_result.statement_not_found
             pdf_notes["unresolved_pages"] = pdf_result.unresolved_pages
+            pdf_notes["scanned_files"] = pdf_result.scanned_files
     finally:
         for tmp_path, _ in pdf_tmp_paths:
             tmp_path.unlink(missing_ok=True)
@@ -246,6 +247,7 @@ def _build_needs_review(
         "unassigned_value_columns": unassigned_value_columns,
         "pdf_statements_not_found": pdf_notes["statement_not_found"],
         "pdf_unresolved_pages": pdf_notes["unresolved_pages"],
+        "pdf_scanned_files": pdf_notes["scanned_files"],
     }
 
 

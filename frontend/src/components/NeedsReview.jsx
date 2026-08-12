@@ -13,12 +13,14 @@ export default function NeedsReview({ needsReview }) {
     unassigned_value_columns: unassignedValueColumns = [],
     pdf_statements_not_found: pdfStatementsNotFound = [],
     pdf_unresolved_pages: pdfUnresolvedPages = [],
+    pdf_scanned_files: pdfScannedFiles = [],
   } = needsReview;
 
   const totalItems =
     unmappedLabels.length + flaggedNoteColumns.length + sheetsNeedingYears.length +
     crossSheetConflicts.length + realignedYearHeaders.length + discardedYearHeaders.length +
-    unassignedValueColumns.length + pdfStatementsNotFound.length + pdfUnresolvedPages.length;
+    unassignedValueColumns.length + pdfStatementsNotFound.length + pdfUnresolvedPages.length +
+    pdfScannedFiles.length;
 
   const statementLabels = {
     balance_sheet: "Balance Sheet",
@@ -34,6 +36,37 @@ export default function NeedsReview({ needsReview }) {
       </p>
 
       {totalItems === 0 && <p className="empty-note">Nothing needs review.</p>}
+
+      {pdfScannedFiles.length > 0 && (
+        <div className="review-section">
+          <h3>Scanned PDFs, not readable ({pdfScannedFiles.length})</h3>
+          <p className="needs-review-note">
+            These files are images of statements rather than text, so nothing could be
+            read from them. This is the reason a result may look empty or thin. Reading
+            them needs OCR, which this version does not do.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Pages</th>
+                <th>Text found</th>
+                <th>What to do</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pdfScannedFiles.map((item, i) => (
+                <tr key={i}>
+                  <td>{item.file}</td>
+                  <td>{item.pages}</td>
+                  <td>{item.extractable_characters} characters</td>
+                  <td>{item.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {discardedYearHeaders.length > 0 && (
         <div className="review-section">

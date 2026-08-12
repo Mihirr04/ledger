@@ -555,6 +555,40 @@ class PdfExtractionResult:
     sheets: dict[str, RawSheet] = field(default_factory=dict)
     statement_not_found: list[str] = field(default_factory=list)
     unresolved_pages: list[dict] = field(default_factory=list)
+    scanned_files: list[dict] = field(default_factory=list)
+
+
+# Below this many extractable characters across the whole document, a PDF
+# is treated as having no text layer. Not zero, because a scan often still
+# carries a few stray characters from a digital stamp, a page number or a
+# signature overlay, and a file that yields three characters across twelve
+# pages is a scan by any useful definition.
+_SCANNED_TEXT_CHAR_THRESHOLD = 40
+
+
+def _describe_if_scanned(pdf: "pdfplumber.PDF", path: Path) -> Optional[dict]:
+    """Report a PDF that carries no usable text layer, or None if it does.
+
+    Distinguishing this from "statements not found" matters to whoever
+    reads the result. Both look identical in the output otherwise, but one
+    is a parsing gap worth investigating and the other is a file that
+    cannot be parsed by any amount of pattern work, because the page is a
+    picture of a statement rather than a statement.
+    """
+    total_chars = sum(len((page.extract_text() or "").strip()) for page in pdf.pages)
+    if total_chars > _SCANNED_TEXT_CHAR_THRESHOLD:
+        return None
+    return {
+        "file": path.name,
+        "pages": len(pdf.pages),
+        "extractable_characters": total_chars,
+        "reason": (
+            "This PDF has pages but effectively no selectable text, so it is a scan "
+            "rather than a text based PDF. Nothing can be read from it without OCR, "
+            "which this version does not do. Re-export the statements as a text PDF "
+            "if the source allows, or enter these figures manually."
+        ),
+    }
 
 
 def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
@@ -565,6 +599,7 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
     paths = [Path(p) for p in paths]
     rows_by_statement: dict[str, list[list]] = {key: [] for key in STATEMENT_LABELS}
     unresolved_pages: list[dict] = []
+    scanned_files: list[dict] = []
     # Tracks which (file, page) pairs actually contributed rows to each
     # statement type, so a statement whose table extracted but produced no
     # usable line items (see below) can be flagged with real page numbers
@@ -573,6 +608,17 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
 
     for file_index, path in enumerate(paths):
         with pdfplumber.open(path) as pdf:
+            # A scanned PDF has pages but no text layer, so every later step
+            # finds nothing and the file drops out of the result without
+            # explanation. Reported explicitly instead: "no statements
+            # found" invites the analyst to hunt for a parsing bug, when the
+            # honest answer is that there is no text here to parse and the
+            # file needs OCR, which is out of scope for v1 (see CLAUDE.md).
+            scanned = _describe_if_scanned(pdf, path)
+            if scanned is not None:
+                scanned_files.append(scanned)
+                continue
+
             boundaries = _find_boundaries(pdf, file_index)
             if not boundaries:
                 continue
@@ -645,4 +691,5 @@ def extract_pdfs(paths: list[Union[str, Path]]) -> PdfExtractionResult:
         sheets=sheets,
         statement_not_found=statement_not_found,
         unresolved_pages=unresolved_pages,
+        scanned_files=scanned_files,
     )

@@ -354,6 +354,33 @@ def check_subtitle_variant_document_parses_end_to_end():
     print("\nsubtitle-variant end-to-end checks passed.")
 
 
+def check_scanned_pdf_is_reported_not_silently_empty():
+    """A scan must say so, rather than looking like "statements not found".
+
+    A real audited PDF arrived as page images with no text layer. Every
+    later stage found nothing and the file dropped out of the result
+    without explanation, which reads as a parsing bug worth chasing. It is
+    not: there is nothing to parse, and no amount of pattern work will
+    change that. The two cases have to be distinguishable, because only one
+    of them is worth an analyst's time.
+    """
+    result = extract_pdfs([FIXTURES_DIR / "synthetic_scanned_no_text.pdf"])
+
+    assert len(result.scanned_files) == 1, result.scanned_files
+    entry = result.scanned_files[0]
+    assert entry["file"] == "synthetic_scanned_no_text.pdf"
+    assert entry["pages"] > 0, "a scan still has pages, that is the point"
+    assert "OCR" in entry["reason"]
+    assert result.sheets == {}
+
+    # A text based document must not be swept up by the same check.
+    ok = extract_pdfs([FIXTURES_DIR / "synthetic_combined_statements.pdf"])
+    assert ok.scanned_files == [], ok.scanned_files
+    assert ok.sheets, "text based fixture stopped extracting"
+
+    print("\nscanned-pdf reporting checks passed.")
+
+
 def main():
     check_combined_statements()
     check_separate_files()
@@ -363,6 +390,7 @@ def main():
     check_sparse_note_column_does_not_displace_a_year()
     check_subtitle_variants_are_recognized()
     check_subtitle_variant_document_parses_end_to_end()
+    check_scanned_pdf_is_reported_not_silently_empty()
     print("\nAll PDF extraction checks passed.")
 
 

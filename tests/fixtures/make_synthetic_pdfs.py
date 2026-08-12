@@ -549,6 +549,28 @@ def build_subtitle_variant_statements():
     print(f"Wrote {path}")
 
 
+def build_scanned_no_text_layer():
+    """A PDF with pages but no selectable text, standing in for a scan.
+
+    Drawn as vector strokes rather than glyphs, so pdfplumber finds pages
+    and shapes but nothing to read. That is what a scanned statement looks
+    like to this pipeline: not a parsing failure with a cause worth
+    hunting, just an image of a statement.
+    """
+    path = FIXTURES_DIR / "synthetic_scanned_no_text.pdf"
+    c = canvas.Canvas(str(path), pagesize=A4)
+    width, height = A4
+    for _ in range(3):
+        c.setStrokeColor(colors.grey)
+        for row in range(14):
+            y = height - 120 - row * 22
+            c.line(70, y, width - 70, y)
+            c.line(70, y, 70, y + 12)
+        c.showPage()
+    c.save()
+    print(f"Wrote {path}")
+
+
 if __name__ == "__main__":
     build_combined_statements()
     build_separate_statements()
@@ -556,3 +578,4 @@ if __name__ == "__main__":
     build_unruled_balance_sheet()
     build_unruled_profit_and_loss()
     build_subtitle_variant_statements()
+    build_scanned_no_text_layer()
