@@ -56,7 +56,30 @@ interim mechanism, see item 7 in the build plan below.
   needs-review section). All state in-memory, no persistence.
 - `tests/` — full pipeline verified end-to-end on synthetic fixtures only,
   from raw file bytes through to the risk summary, plus the HTTP and auth
-  surfaces.
+  surfaces. Note these are plain scripts (`check_*` functions called from
+  `main()`), not pytest tests: `python -m pytest tests/` collects zero
+  items and passes without running anything. Run each file directly.
+
+## Reporting what the parse could not resolve
+
+The pipeline is allowed to decline, and everything it declines has to reach
+the analyst. Three things make that concrete, and new parsing work is
+expected to extend rather than bypass them:
+
+- `needs_review` in the `/analyze` response carries unmapped labels,
+  flagged note columns, sheets needing manual year assignment, cross-sheet
+  conflicts, realigned and discarded year headers, value columns with no
+  fiscal year, and unresolved PDF pages. The frontend renders all of it.
+- `trend_status` is `none`/`partial`/`full` computed from which trends
+  actually produced a number, with the missing input fields named per
+  trend. It is deliberately not derived from year count: two fiscal years
+  being assigned says nothing about whether those years hold the fields a
+  trend reads, and reporting "available" off the year count told the
+  analyst the growth-quality signals were trustworthy when every one of
+  them was blank.
+- A guessed number is worse than an absent one. Where the evidence does not
+  identify a column, a year or a field, the pipeline drops it and reports
+  the drop rather than picking the most likely option.
 
 ## Architecture decisions locked in
 
@@ -151,16 +174,27 @@ interim mechanism, see item 7 in the build plan below.
   out complete with no front-matter bleed. Column completeness on that
   statement is still imperfect (several rows recover only one of the two
   fiscal years), so this is narrowed, not fully solved.
-- Year headers are matched to value columns by exact column index
-  (`assign_years` in `src/parsing/year_assignment.py`). On a statement
-  whose fiscal-year header wraps across two physical lines, the wrapped
-  fragment can land in a column adjacent to the one holding that year's
-  figures, and the year is then reported in `unassigned_columns` rather
-  than populated. Seen on the real target's P&L for the comparative year:
-  the current year assigns correctly, the prior year does not, which
-  leaves trend deltas dormant. Refusing to guess is the intended
-  behavior here, but matching a header to a nearby value column would
-  recover a year the parse already has in hand.
+- The Cash Flow statement on the real target still yields no fiscal year at
+  all. Its grid is genuinely ragged rather than merely shifted: the same
+  statement puts a row's second figure in column 4 on some rows and column
+  5 on others, and `Profit before tax` recovers only the comparative year.
+  `_realign_year_headers` deliberately refuses to pair headers to columns
+  here (header count does not match value-column count, and the headers sit
+  over near-empty columns), so the sheet is reported under
+  `sheets_needing_manual_year_assignment` instead of having figures filed
+  under a year that cannot be confirmed. Consequence: `cash_from_operations`
+  parses correctly but lands in no year, so the CFO trends stay dormant.
+  Fixing this means making the two-page Cash Flow merge produce a
+  consistent grid, not further loosening year matching.
+- `ebitda` is not mapped for a target whose P&L has no EBITDA or operating
+  profit line, which is the common Schedule III case: the statement runs
+  Total Income, expense lines, then Profit before Tax. Every ratio drawing
+  on EBITDA (Debt/EBITDA, interest coverage, DSCR, EBITDA margin,
+  EBITDA-to-CFO conversion) is therefore `n/a` on such a document, and no
+  alias table entry can fix it. It needs deriving EBITDA from the lines
+  that are present (PBT + finance costs + depreciation, or Total Income
+  minus operating expenses), which is a computation-layer change and a
+  decision about which definition Nandan wants, not a parsing change.
 
 ## Style rules for this codebase
 

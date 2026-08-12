@@ -23,6 +23,17 @@ const RATIO_LABELS = {
   ccc_lengthening: "Cash Conversion Cycle Lengthening",
 };
 
+// Trend identifiers from ratios.compute_trend_ratios(). Separate from
+// RATIO_LABELS because the trend panel names the growth-quality signals,
+// not the point-in-time ratios, even where the wording overlaps.
+export const TREND_LABELS = {
+  revenue_growth: "Revenue Growth",
+  receivables_growth: "Receivables Growth",
+  cfo_growth: "CFO Growth",
+  ebitda_to_cfo_conversion: "EBITDA-to-CFO Conversion",
+  ccc_change_pct: "Cash Conversion Cycle Change",
+};
+
 export function formatRatioName(name) {
   return RATIO_LABELS[name] || name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

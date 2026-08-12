@@ -138,11 +138,54 @@ def compute_trend_ratios(latest: YearData, prior: YearData) -> dict:
     return trends
 
 
+# Which schema fields each trend needs, for reporting why a trend could not
+# be computed. Two fiscal years being present is not the same as those years
+# holding the inputs a trend actually reads, and the difference has to reach
+# the analyst: a trend panel that silently omits a line looks identical to
+# one where the line was computed and happened to be flat.
+_TREND_INPUTS = {
+    "revenue_growth": ("revenue",),
+    "receivables_growth": ("receivables",),
+    "cfo_growth": ("cash_from_operations",),
+    "ebitda_to_cfo_conversion": ("ebitda", "cash_from_operations"),
+    "ccc_change_pct": ("inventory", "cogs", "receivables", "revenue", "payables"),
+}
+
+
+def _trend_coverage(trends: Optional[dict], latest: Optional[YearData], prior: Optional[YearData]) -> dict:
+    """Report which trends computed, and name the missing inputs for the rest.
+
+    Kept in the computation layer rather than the flagging layer because it
+    is a statement of fact about the parsed data, not a judgment about it.
+    """
+    if trends is None:
+        return {
+            "computed": [],
+            "unavailable": [],
+            "reason": "Fewer than two fiscal years were assigned, so no trend can be computed.",
+        }
+
+    computed, unavailable = [], []
+    for name, value in trends.items():
+        if value is not None:
+            computed.append(name)
+            continue
+        missing = []
+        for input_field in _TREND_INPUTS.get(name, ()):
+            for year in (latest, prior):
+                if year is not None and getattr(year, input_field, None) is None:
+                    missing.append(f"{input_field} ({year.fiscal_year})")
+        unavailable.append({"trend": name, "missing_inputs": sorted(set(missing))})
+
+    return {"computed": computed, "unavailable": unavailable, "reason": None}
+
+
 def compute_all(financials: Financials) -> dict:
     """Top-level entry point. Returns:
     {
         "by_year": { "FY24": {...ratios...}, "FY25": {...} },
         "trends": {...} or None,
+        "trend_coverage": {"computed": [...], "unavailable": [...]},
         "years_present": [...]
     }
     """
@@ -154,8 +197,11 @@ def compute_all(financials: Financials) -> dict:
     if financials.has_trend_data():
         trends = compute_trend_ratios(financials.latest(), financials.prior())
 
+    coverage = _trend_coverage(trends, financials.latest(), financials.prior())
+
     return {
         "by_year": by_year,
         "trends": trends,
+        "trend_coverage": coverage,
         "years_present": [y.fiscal_year for y in financials.years],
     }

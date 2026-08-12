@@ -186,6 +186,16 @@ ALIAS_MAP: dict[str, str] = {
     "net cash from operating activities": "cash_from_operations",
     "cash flow from operating activities": "cash_from_operations",
     "net cash generated from operating activities": "cash_from_operations",
+    # Real cash flow statements label the three sections (A)/(B)/(C) and
+    # carry the bracketed sign convention in the label itself. The suffix
+    # letter survives normalization as a bare "a", so it has to be part of
+    # the alias. Only the "net" lines are mapped: an unprefixed "Cash (used
+    # in) Operating Activities" is the pre-tax subtotal sitting a few rows
+    # above, and mapping both would have the later row silently overwrite
+    # the earlier one on the same YearData.
+    "net cash used in operating activities a": "cash_from_operations",
+    "net cash generated from used in operating activities a": "cash_from_operations",
+    "net cash generated from operating activities a": "cash_from_operations",
 
     # Scheduled principal repayment
     "scheduled principal repayment": "scheduled_principal_repayment",
@@ -239,6 +249,34 @@ def _is_aggregate_mismatch(normalized_label: str, best_alias: str) -> bool:
     return best_alias.startswith("total ") and not normalized_label.startswith("total ")
 
 
+# The three cash flow sections. A statement names exactly one per line, and
+# which one it names is the entire meaning of the line.
+_CASH_FLOW_SECTIONS = ("operating", "investing", "financing")
+
+
+def _is_section_mismatch(normalized_label: str, best_alias: str) -> bool:
+    """True when a fuzzy candidate names a different cash flow section than the label.
+
+    "Net cash generated from / (used in) Investing activities (B)" scores
+    0.91 against the operating-activities alias, and the financing line
+    scores 0.87, because the three section lines on a cash flow statement
+    are near-identical strings that differ in one word. Character
+    similarity cannot see that the one differing word carries the whole
+    meaning: mapping financing cash flow onto cash_from_operations would
+    feed DSCR and the CFO trends a number from the wrong section entirely,
+    and it would look completely reasonable in the output.
+
+    Cheap to state and hard to get wrong, so it is a guard rather than a
+    threshold change: a threshold high enough to separate these would also
+    reject genuine near-miss spellings elsewhere in the table.
+    """
+    label_sections = {s for s in _CASH_FLOW_SECTIONS if s in normalized_label}
+    alias_sections = {s for s in _CASH_FLOW_SECTIONS if s in best_alias}
+    if not label_sections or not alias_sections:
+        return False
+    return label_sections != alias_sections
+
+
 def _best_fuzzy_match(normalized_label: str) -> tuple[Optional[str], float]:
     """Best alias key by character similarity, and its score.
 
@@ -272,14 +310,27 @@ def map_label(label: str) -> MappedLineItem:
 
     best_alias, score = _best_fuzzy_match(normalized)
     aggregate_mismatch = best_alias is not None and _is_aggregate_mismatch(normalized, best_alias)
+    section_mismatch = best_alias is not None and _is_section_mismatch(normalized, best_alias)
 
-    if best_alias is not None and score >= FUZZY_CONFIDENCE_THRESHOLD and not aggregate_mismatch:
+    if (
+        best_alias is not None
+        and score >= FUZZY_CONFIDENCE_THRESHOLD
+        and not aggregate_mismatch
+        and not section_mismatch
+    ):
         return MappedLineItem(
             row_index=-1, raw_label=label, values=[], value_columns=[],
             schema_field=ALIAS_MAP[best_alias], method="fuzzy", confidence=round(score, 3),
         )
 
-    if aggregate_mismatch:
+    if section_mismatch:
+        reason = (
+            f"Closest match {best_alias!r} (confidence {score:.2f}) names a different cash "
+            f"flow section than this label does. The operating, investing and financing "
+            f"lines are near-identical strings, so a high similarity score here means very "
+            f"little. Refusing to auto-map across sections. Map manually."
+        )
+    elif aggregate_mismatch:
         reason = (
             f"Closest match {best_alias!r} (confidence {score:.2f}) is a total/aggregate line "
             f"but this label doesn't claim to be one, likely a component (e.g. 'Other X'), not "

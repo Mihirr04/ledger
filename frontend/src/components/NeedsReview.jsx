@@ -8,13 +8,17 @@ export default function NeedsReview({ needsReview }) {
     flagged_note_columns: flaggedNoteColumns,
     sheets_needing_manual_year_assignment: sheetsNeedingYears,
     cross_sheet_conflicts: crossSheetConflicts,
+    realigned_year_headers: realignedYearHeaders = [],
+    discarded_year_headers: discardedYearHeaders = [],
+    unassigned_value_columns: unassignedValueColumns = [],
     pdf_statements_not_found: pdfStatementsNotFound = [],
     pdf_unresolved_pages: pdfUnresolvedPages = [],
   } = needsReview;
 
   const totalItems =
     unmappedLabels.length + flaggedNoteColumns.length + sheetsNeedingYears.length +
-    crossSheetConflicts.length + pdfStatementsNotFound.length + pdfUnresolvedPages.length;
+    crossSheetConflicts.length + realignedYearHeaders.length + discardedYearHeaders.length +
+    unassignedValueColumns.length + pdfStatementsNotFound.length + pdfUnresolvedPages.length;
 
   const statementLabels = {
     balance_sheet: "Balance Sheet",
@@ -30,6 +34,96 @@ export default function NeedsReview({ needsReview }) {
       </p>
 
       {totalItems === 0 && <p className="empty-note">Nothing needs review.</p>}
+
+      {discardedYearHeaders.length > 0 && (
+        <div className="review-section">
+          <h3>Fiscal years dropped ({discardedYearHeaders.length})</h3>
+          <p className="needs-review-note">
+            A year header that couldn't be tied to a column of figures. Any statement
+            listed here contributed nothing to that fiscal year, so ratios drawing on it
+            may be blank even though the year appears elsewhere.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Sheet</th>
+                <th>Fiscal Year</th>
+                <th>Column</th>
+                <th>Header text</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {discardedYearHeaders.map((item, i) => (
+                <tr key={i}>
+                  <td>{item.sheet}</td>
+                  <td>{item.fiscal_year}</td>
+                  <td>{item.column_index}</td>
+                  <td>{item.raw_header}</td>
+                  <td>{item.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {realignedYearHeaders.length > 0 && (
+        <div className="review-section">
+          <h3>Fiscal years re-matched to a column ({realignedYearHeaders.length})</h3>
+          <p className="needs-review-note">
+            The header sat beside its own figures rather than above them, so it was
+            matched to the adjacent column. Worth a glance to confirm the year lines up
+            with the numbers you'd expect.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Sheet</th>
+                <th>Fiscal Year</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {realignedYearHeaders.map((item, i) => (
+                <tr key={i}>
+                  <td>{item.sheet}</td>
+                  <td>{item.fiscal_year}</td>
+                  <td>{item.from_column}</td>
+                  <td>{item.to_column}</td>
+                  <td>{item.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {unassignedValueColumns.length > 0 && (
+        <div className="review-section">
+          <h3>Value columns with no fiscal year ({unassignedValueColumns.length})</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Sheet</th>
+                <th>Column</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {unassignedValueColumns.map((item, i) => (
+                <tr key={i}>
+                  <td>{item.sheet}</td>
+                  <td>{item.column_index}</td>
+                  <td>{item.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {unmappedLabels.length > 0 && (
         <div className="review-section">

@@ -220,6 +220,31 @@ td.numeric {
   margin-top: 0;
 }
 
+/* Trend coverage in the summary line. "partial" and "none" are read at a
+   glance to decide whether the growth-quality signals can be trusted, so
+   they carry the same amber/grey weight the ratio flags use rather than
+   sitting in the same plain grey as the rest of the meta line. */
+.trend-status {
+  font-weight: 600;
+}
+
+.trend-full {
+  color: #1a7f37;
+}
+
+.trend-partial {
+  color: #9a6700;
+}
+
+.trend-none {
+  color: #666;
+}
+
+.trend-detail {
+  font-weight: 400;
+  color: #555;
+}
+
 .review-section {
   margin-top: 18px;
 }

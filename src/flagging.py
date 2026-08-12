@@ -202,6 +202,22 @@ def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
             diligence_checklist.append(p)
             seen_pointers.add(p)
 
+    # Two fiscal years being assigned does not mean the trends those years
+    # feed could actually be computed. Reporting a bare "yes" off the
+    # presence of a trends dict told the analyst the growth-quality signals
+    # were available when every one of them could be None for want of
+    # inputs, which is the failure this reports honestly instead:
+    # "none" when nothing computed, "partial" when only some did.
+    coverage = computed_ratios.get("trend_coverage") or {}
+    computed_trends = coverage.get("computed", [])
+    unavailable_trends = coverage.get("unavailable", [])
+    if not computed_trends:
+        trend_status = "none"
+    elif unavailable_trends:
+        trend_status = "partial"
+    else:
+        trend_status = "full"
+
     return {
         "company_name": profile.get("company_name"),
         "latest_year": latest_year,
@@ -209,5 +225,7 @@ def generate_risk_summary(computed_ratios: dict, profile: dict) -> dict:
         "ratio_panel": latest_classification,
         "primary_risks": primary_risks,
         "diligence_checklist": diligence_checklist,
-        "trend_data_available": computed_ratios.get("trends") is not None,
+        "trend_data_available": bool(computed_trends),
+        "trend_status": trend_status,
+        "trend_coverage": coverage,
     }

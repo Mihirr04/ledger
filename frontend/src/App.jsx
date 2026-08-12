@@ -6,6 +6,7 @@ import RatioTable from "./components/RatioTable.jsx";
 import PrimaryRisks from "./components/PrimaryRisks.jsx";
 import DiligenceChecklist from "./components/DiligenceChecklist.jsx";
 import NeedsReview from "./components/NeedsReview.jsx";
+import TrendCoverage from "./components/TrendCoverage.jsx";
 import LoginGate from "./components/LoginGate.jsx";
 
 export default function App() {
@@ -111,7 +112,11 @@ export default function App() {
                 <p className="meta">
                   Latest FY: <strong>{result.risk_summary.latest_year}</strong> &nbsp;|&nbsp;
                   Years analyzed: {result.risk_summary.years_analyzed.join(", ")} &nbsp;|&nbsp;
-                  Trend data available: {result.risk_summary.trend_data_available ? "yes" : "no"}
+                  Trend data:{" "}
+                  <TrendCoverage
+                    status={result.risk_summary.trend_status}
+                    coverage={result.risk_summary.trend_coverage}
+                  />
                 </p>
 
                 <h3>Ratio Panel</h3>

@@ -110,6 +110,136 @@ class YearAssignmentResult:
     year_columns: list[ParsedYear] = field(default_factory=list)
     unassigned_columns: list[int] = field(default_factory=list)
     needs_manual_year_assignment: bool = False
+    realigned_year_headers: list[dict] = field(default_factory=list)
+    discarded_year_headers: list[dict] = field(default_factory=list)
+
+
+# A value column only counts as one of the statement's real fiscal-year
+# columns if it carries at least this share of the values the busiest column
+# carries. Set well below 1.0 because a comparative year legitimately has
+# fewer filled rows than the current year (prior-year comparatives are often
+# partial), but high enough to exclude a note/schedule column and the stray
+# columns a ragged multi-page statement leaves behind.
+_YEAR_COLUMN_DOMINANCE = 0.5
+
+
+def _column_value_counts(raw_sheet: RawSheet) -> dict[int, int]:
+    """How many line items put a value in each column."""
+    counts: dict[int, int] = {}
+    for item in raw_sheet.line_items:
+        for col in item.value_columns:
+            counts[col] = counts.get(col, 0) + 1
+    return counts
+
+
+def _dominant_value_columns(counts: dict[int, int]) -> list[int]:
+    """The columns that actually look like the statement's fiscal-year columns."""
+    if not counts:
+        return []
+    busiest = max(counts.values())
+    threshold = _YEAR_COLUMN_DOMINANCE * busiest
+    return sorted(col for col, n in counts.items() if n >= threshold)
+
+
+def _realign_year_headers(
+    year_by_column: dict[int, ParsedYear],
+    counts: dict[int, int],
+) -> tuple[dict[int, ParsedYear], list[dict], list[dict]]:
+    """Reconcile detected year headers against the columns that hold values.
+
+    Header text and the figures underneath it do not always land in the same
+    column. A fiscal-year header that wraps across two physical lines ("For
+    Year ended 31" / "March 2025") is the common case: the wrapped fragment
+    is positioned by its own text, while the figures below are right-aligned
+    to a different edge, so the header can settle one column away from its
+    own data. Matching on exact column index then drops that entire year on
+    the floor even though the parse holds every figure.
+
+    Three passes, each refusing to guess further than the evidence goes:
+
+    1. Discard headers on columns holding no values at all. These come from
+       the statement's own title line ("... for the year ended March 31,
+       2026"), which sits in the label column and is not a column header.
+    2. If the number of surviving headers exactly equals the number of
+       columns that look like real fiscal-year columns, pair them off in
+       left-to-right order. Equal counts plus consistent ordering is strong
+       evidence, and it repairs the wrapped-header drift without needing to
+       know which direction the header drifted.
+    3. Discard any header still pointing at a column that is not a real
+       fiscal-year column. A header over a near-empty column cannot be
+       trusted to name that column's year, and inventing a mapping for it
+       would put figures under the wrong year, which is worse than
+       reporting the sheet as needing manual assignment.
+
+    Returns the reconciled mapping plus records of what was moved and what
+    was discarded, so both are reportable rather than silent.
+    """
+    realigned: list[dict] = []
+    discarded: list[dict] = []
+
+    surviving = {}
+    for col, parsed in year_by_column.items():
+        if counts.get(col, 0) > 0:
+            surviving[col] = parsed
+        else:
+            discarded.append({
+                "fiscal_year": parsed.fiscal_year,
+                "column_index": col,
+                "raw_header": parsed.raw_header,
+                "reason": (
+                    "Year text was found in a column that holds no values, so it is a "
+                    "title or subtitle line rather than a column header. Ignored."
+                ),
+            })
+
+    dominant = _dominant_value_columns(counts)
+
+    header_cols = sorted(surviving)
+    if header_cols and len(header_cols) == len(dominant) and header_cols != dominant:
+        moved = {}
+        for old_col, new_col in zip(header_cols, dominant):
+            parsed = surviving[old_col]
+            if old_col != new_col:
+                realigned.append({
+                    "fiscal_year": parsed.fiscal_year,
+                    "from_column": old_col,
+                    "to_column": new_col,
+                    "raw_header": parsed.raw_header,
+                    "reason": (
+                        f"Header {parsed.raw_header!r} sat over column {old_col}, which holds "
+                        f"{counts.get(old_col, 0)} value(s), while column {new_col} holds "
+                        f"{counts.get(new_col, 0)}. The sheet has exactly as many year headers as "
+                        f"value columns, so they were paired in left-to-right order. This is the "
+                        f"wrapped-header case, where a header line settles beside its own figures."
+                    ),
+                })
+            moved[new_col] = ParsedYear(
+                column_index=new_col,
+                fiscal_year=parsed.fiscal_year,
+                end_year=parsed.end_year,
+                raw_header=parsed.raw_header,
+            )
+        return moved, realigned, discarded
+
+    final = {}
+    for col, parsed in surviving.items():
+        if col in dominant:
+            final[col] = parsed
+        else:
+            discarded.append({
+                "fiscal_year": parsed.fiscal_year,
+                "column_index": col,
+                "raw_header": parsed.raw_header,
+                "reason": (
+                    f"Header sits over column {col}, which holds only {counts.get(col, 0)} "
+                    f"value(s) against {max(counts.values()) if counts else 0} in the busiest "
+                    f"column, and the sheet's header count does not match its value-column "
+                    f"count, so they could not be paired positionally either. Assigning this "
+                    f"year would put figures under a year that cannot be confirmed. Assign "
+                    f"this sheet's years manually."
+                ),
+            })
+    return final, realigned, discarded
 
 
 def _detect_year_headers(raw_sheet: RawSheet) -> dict[int, ParsedYear]:
@@ -155,6 +285,9 @@ def assign_years(
     financials=None and needs_manual_year_assignment=True.
     """
     year_by_column = _detect_year_headers(raw_sheet)
+    year_by_column, realigned, discarded = _realign_year_headers(
+        year_by_column, _column_value_counts(raw_sheet)
+    )
 
     data_columns = set()
     for item in mapped_sheet.mapped_items:
@@ -167,6 +300,8 @@ def assign_years(
             financials=None,
             unassigned_columns=sorted(data_columns),
             needs_manual_year_assignment=True,
+            realigned_year_headers=realigned,
+            discarded_year_headers=discarded,
         )
 
     ordered_years = sorted(year_by_column.values(), key=lambda y: y.end_year)
@@ -192,6 +327,8 @@ def assign_years(
         year_columns=ordered_years,
         unassigned_columns=sorted(c for c in data_columns if c not in year_by_column),
         needs_manual_year_assignment=False,
+        realigned_year_headers=realigned,
+        discarded_year_headers=discarded,
     )
 
 

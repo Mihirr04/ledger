@@ -177,11 +177,45 @@ def _build_needs_review(
         for candidate in raw_sheet.flagged_columns
     ]
 
+    # Year headers that were moved onto their own value column, and headers
+    # that could not be trusted onto one at all. Both were previously
+    # invisible: a discarded header silently removes a fiscal year from
+    # every ratio built on that sheet, which is exactly the kind of thing
+    # the analyst has to be told rather than left to infer from a gap.
+    realigned_year_headers = [
+        {"sheet": sheet_name, **record}
+        for sheet_name, result in combined.per_sheet.items()
+        for record in result.realigned_year_headers
+    ]
+
+    discarded_year_headers = [
+        {"sheet": sheet_name, **record}
+        for sheet_name, result in combined.per_sheet.items()
+        for record in result.discarded_year_headers
+    ]
+
+    unassigned_value_columns = [
+        {
+            "sheet": sheet_name,
+            "column_index": column_index,
+            "reason": (
+                "This column holds values but no fiscal year could be matched to it, "
+                "so its figures were left out of the analysis rather than guessed into "
+                "a year. Check the statement's column headers."
+            ),
+        }
+        for sheet_name, result in combined.per_sheet.items()
+        for column_index in result.unassigned_columns
+    ]
+
     return {
         "unmapped_labels": unmapped_labels,
         "flagged_note_columns": flagged_note_columns,
         "sheets_needing_manual_year_assignment": combined.sheets_needing_manual_year_assignment,
         "cross_sheet_conflicts": combined.conflicts,
+        "realigned_year_headers": realigned_year_headers,
+        "discarded_year_headers": discarded_year_headers,
+        "unassigned_value_columns": unassigned_value_columns,
         "pdf_statements_not_found": pdf_notes["statement_not_found"],
         "pdf_unresolved_pages": pdf_notes["unresolved_pages"],
     }

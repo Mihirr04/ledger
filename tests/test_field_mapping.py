@@ -129,10 +129,47 @@ def check_cash_flow():
     print("\nsynthetic_cash_flow.csv mapping checks passed.")
 
 
+def check_cash_flow_sections_do_not_cross_map():
+    """The three cash flow section lines must never map onto each other.
+
+    Regression test. Adding aliases for the "(A)" suffixed operating line
+    made the investing line fuzzy-match cash_from_operations at 0.91 and
+    the financing line at 0.87, both over the 0.85 threshold, because the
+    three section totals are near-identical strings differing in one word.
+    Financing cash flow silently arriving as operating cash flow would feed
+    DSCR and the CFO trends a number from the wrong section while looking
+    entirely plausible in the output.
+    """
+    from src.parsing.field_mapping import map_label
+
+    operating = map_label("Net cash (used in) Operating activities (A)")
+    assert operating.schema_field == "cash_from_operations", operating
+    assert operating.method == "exact_alias", operating
+
+    for label in (
+        "Net cash generated from / (used in) Investing activities (B)",
+        "Net cash generated from Financing Activities (C)",
+        "Net cash used in investing activities",
+        "Net cash from financing activities",
+    ):
+        result = map_label(label)
+        assert result.schema_field is None, f"{label!r} mapped to {result.schema_field}"
+        assert result.method == "manual_review", f"{label!r} -> {result.method}"
+        assert "section" in (result.review_reason or "").lower(), result.review_reason
+
+    # The guard must not fire when both sides name the same section, or the
+    # operating aliases themselves would stop working.
+    same_section = map_label("Net cash generated from operating activities")
+    assert same_section.schema_field == "cash_from_operations", same_section
+
+    print("\ncash-flow section cross-mapping checks passed.")
+
+
 def main():
     check_sme_statements()
     check_alt_labels()
     check_cash_flow()
+    check_cash_flow_sections_do_not_cross_map()
     print("\nAll field mapping checks passed.")
 
 
