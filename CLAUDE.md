@@ -1,4 +1,4 @@
-# Ledger — Project Context
+# Ledger: Project Context
 
 ## What this is
 
@@ -51,38 +51,38 @@ as JSON, set directly in Render's dashboard, never committed. This is an
 interim mechanism, see item 7 in the build plan below.
 
 **Built and tested end-to-end:**
-- `src/schema.py` — normalized financial line-item schema with `Financials` and
+- `src/schema.py`: normalized financial line-item schema with `Financials` and
   `YearData` dataclasses. Every line item is Optional; ratio engine skips
   ratios it cannot compute rather than failing.
-- `src/ratios.py` — pure computation. 13 ratios across leverage, coverage,
+- `src/ratios.py`: pure computation. 13 ratios across leverage, coverage,
   liquidity, working capital cycle, and profitability, plus 5 trend deltas
   (revenue growth, receivables growth, CFO growth, EBITDA-to-CFO conversion,
   CCC change YoY). Auto-detects available years and only computes trends if
   2+ years are present.
-- `src/flagging.py` — deterministic classification. Every ratio is labeled
+- `src/flagging.py`: deterministic classification. Every ratio is labeled
   green / amber / red / covenant_breach / no_data. Templated diligence
   pointers (no LLM), ranked by severity, deduplicated in the final checklist.
-- `profiles/sample_co.py` — synthetic profile with invented covenant-style
+- `profiles/sample_co.py`: synthetic profile with invented covenant-style
   thresholds, used for tests, the API, and the frontend demo. Real profiles
   follow the same shape but stay local and gitignored (see `profiles/__init__.py`),
   or, for a deployed instance, live only in a `LEDGER_PROFILE_<ID>` env var.
-- `src/parsing/` — raw extraction (xlsx/csv/text-based pdf -> label/value
+- `src/parsing/`: raw extraction (xlsx/csv/text-based pdf -> label/value
   pairs; `grid_extract.py` holds the numeric parsing and note-column
   detection shared by the xlsx/csv path (`raw_extract.py`) and the pdf path
   (`pdf_extract.py`), so neither duplicates the other), label -> schema
   field mapping (exact alias table + confidence-scored fuzzy fallback,
   manual review below threshold), and fiscal-year assignment from parsed
   header text, feeding straight into `Financials`/`YearData`.
-- `src/api/` — thin FastAPI wrapper (`POST /analyze`, `GET /profiles`) plus
+- `src/api/`: thin FastAPI wrapper (`POST /analyze`, `GET /profiles`) plus
   a shared-credential HTTP Basic auth gate, no-op unless configured.
-- `src/screening.py` — generic credit convention thresholds, unscored-ratio
+- `src/screening.py`: generic credit convention thresholds, unscored-ratio
   reasons and screening diligence pointers. Committed, unlike `profiles/`,
   because it carries no deal information.
-- `frontend/` — minimal React app, screening first: upload, status strip,
+- `frontend/`: minimal React app, screening first: upload, status strip,
   ranked "what to look at first" list, collapsible grouped ratio table, and
   a collapsed secondary needs-review section. The covenant profile picker is
   behind an off-by-default toggle. All state in-memory, no persistence.
-- `tests/` — full pipeline verified end-to-end on synthetic fixtures only,
+- `tests/`: full pipeline verified end-to-end on synthetic fixtures only,
   from raw file bytes through to the risk summary, plus the HTTP and auth
   surfaces. Note these are plain scripts (`check_*` functions called from
   `main()`), not pytest tests: `python -m pytest tests/` collects zero
@@ -113,7 +113,7 @@ expected to extend rather than bypass them:
 
 1. **Company-specific profiles, not sector thresholds** (v1). Sector-derived
    thresholds are a v2 problem once 5-6 profiles exist.
-2. **Auto-detect fiscal years** — trends activate at 2+, dormant otherwise.
+2. **Auto-detect fiscal years**: trends activate at 2+, dormant otherwise.
 3. **Deterministic templated pointers**, not LLM-generated. Every output line
    traces to a threshold and a template string.
 4. **FastAPI backend + React frontend**, built. Streamlit was considered as a
@@ -137,20 +137,20 @@ expected to extend rather than bypass them:
 
 ## Sequenced build plan
 
-1. **Ratio engine + first company profile** — DONE.
-2. **Excel/CSV parsing + normalization** — DONE. Line item names vary wildly
+1. **Ratio engine + first company profile**: DONE.
+2. **Excel/CSV parsing + normalization**: DONE. Line item names vary wildly
    across target companies; handled with an exact alias table, confidence-scored
    fuzzy fallback, and a manual-review flag for anything under threshold rather
    than a silent guess. Fiscal-year assignment from parsed header text, not
    assumed column order.
-3. **FastAPI wrapper** — DONE. Thin routing layer, no business logic.
-4. **React frontend** — DONE. Screening-first layout: upload, status strip,
+3. **FastAPI wrapper**: DONE. Thin routing layer, no business logic.
+4. **React frontend**: DONE. Screening-first layout: upload, status strip,
    ranked findings with their diligence questions, collapsible grouped ratio
    table, needs-review kept available but visually secondary. Covenant
    checking sits behind an off-by-default toggle.
-5. **Deployment** — DONE. Railway, both services behind a shared HTTP Basic
+5. **Deployment**: DONE. Railway, both services behind a shared HTTP Basic
    auth gate.
-6. **Text-based PDF parsing** — DONE. pdfplumber for tables: ruled-line
+6. **Text-based PDF parsing**: DONE. pdfplumber for tables: ruled-line
    strategy, whitespace-alignment fallback, then a coordinate-based
    fallback (cluster words into rows by y-position, then into columns by
    x-position clusters that recur across most rows) for the common case of
@@ -162,7 +162,7 @@ expected to extend rather than bypass them:
    Excel/CSV path via `grid_extract.py`. Validated against real target
    financials during development (never committed); see Known gaps for
    where the coordinate fallback still underperforms on one statement type.
-7. **PostgreSQL persistence** — store parsed financials, computed ratios, and
+7. **PostgreSQL persistence**: store parsed financials, computed ratios, and
    analyst overrides per company. Enables historical view without extra work.
    Not started. Will also retire the current file- and env-var-based profile
    loading (`profiles/__init__.py`'s `_discover_local_profiles`/
@@ -171,7 +171,7 @@ expected to extend rather than bypass them:
    var path in particular is a stopgap for getting a profile onto a
    deployed instance with no persistent disk, not a mechanism worth keeping
    once profiles are database-backed.
-8. **Manual-override UI** — needs_review is currently read-only; fixes happen
+8. **Manual-override UI**: needs_review is currently read-only; fixes happen
    by correcting the source file and re-uploading. Inline editing is future scope.
 
 ## Known gaps to address next

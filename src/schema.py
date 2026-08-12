@@ -35,7 +35,7 @@ class YearData:
     interest_expense: Optional[float] = None
     profit_after_tax: Optional[float] = None
 
-    # Balance sheet — assets
+    # Balance sheet: assets
     cash_and_equivalents: Optional[float] = None
     receivables: Optional[float] = None
     inventory: Optional[float] = None
@@ -45,7 +45,7 @@ class YearData:
     goodwill: Optional[float] = None
     total_assets: Optional[float] = None
 
-    # Balance sheet — liabilities
+    # Balance sheet: liabilities
     payables: Optional[float] = None
     short_term_debt: Optional[float] = None
     long_term_debt: Optional[float] = None

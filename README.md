@@ -28,7 +28,7 @@ uvicorn src.api.main:app --reload
 cd Ledger/frontend
 npm install
 npm run dev
-# open http://localhost:5173 — talks to the API at http://localhost:8000
+# open http://localhost:5173, which talks to the API at http://localhost:8000
 # (frontend/.env.development), pick a profile, upload files, Analyze
 ```
 
@@ -69,7 +69,7 @@ Ledger/
 │   └── fixtures/                   # Synthetic statements (invented numbers, safe to commit)
 ├── frontend/
 │   ├── src/
-│   │   ├── App.jsx                 # Picker, upload, results — all state is in-memory only
+│   │   ├── App.jsx                 # Picker, upload, results. All state is in-memory only
 │   │   ├── api.js                  # fetch wrapper for GET /profiles, POST /analyze
 │   │   ├── labels.js                # snake_case -> display label formatting
 │   │   └── components/             # CompanyPicker, FileUpload, RatioTable, PrimaryRisks,
@@ -108,7 +108,7 @@ these values; they're env vars, not a `.env` file.
 Two services from this one repo: the FastAPI backend (repo root, Python web
 service) and the frontend (`frontend/`, Node web service running
 `server.js`, not Render's native static-site hosting, since `server.js` is
-what enforces the shared auth gate — a plain static site has no hook to
+what enforces the shared auth gate. A plain static site has no hook to
 check credentials before serving files). Both run on Render's **free**
 tier: free web services spin down after 15 minutes idle, and the next
 request cold-starts (the dyno has to boot again, tens of seconds before it
@@ -179,7 +179,7 @@ individually up and healthy.
 **Before any of this touches a repo the team can see:** confirmed
 `.gitignore` excludes `data/` and all spreadsheet/PDF extensions (real deal
 data), `.env`/`.env.local`/`.env.production`/`.env*.local` (secrets), and
-`node_modules/`/`frontend/dist/` (build artifacts) — see the `.gitignore`
+`node_modules/`/`frontend/dist/` (build artifacts). See the `.gitignore`
 check-ignore output from this session. `frontend/.env.development` is the
 one tracked exception, it only holds the local API base URL, never a
 credential. Real company profiles follow the same rule: every

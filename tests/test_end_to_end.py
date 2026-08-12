@@ -70,8 +70,8 @@ def build_synthetic_financials() -> Financials:
         profit_after_tax=0.5,
 
         cash_and_equivalents=1.5,
-        receivables=20.0,       # Receivables doubled — outpacing revenue
-        inventory=55.0,         # Inventory ballooned — days will exceed 225
+        receivables=20.0,       # Receivables doubled, outpacing revenue
+        inventory=55.0,         # Inventory ballooned, days will exceed 225
         current_assets=76.5,
         fixed_assets=32.0,
         intangible_assets=2.0,
@@ -84,7 +84,7 @@ def build_synthetic_financials() -> Financials:
         current_liabilities=45.0,
         shareholders_equity=15.5,  # Barely any equity accretion
 
-        cash_from_operations=3.0,  # CFO fell despite revenue growth — quality flag
+        cash_from_operations=3.0,  # CFO fell despite revenue growth, quality flag
         scheduled_principal_repayment=3.0,
     )
 
@@ -98,7 +98,7 @@ def build_synthetic_financials() -> Financials:
 def print_summary(summary: dict):
     """Pretty-print the risk summary."""
     print(f"\n{'=' * 70}")
-    print(f"RISK SUMMARY — {summary['company_name']} (analyzed as {SAMPLE_CO_PROFILE['company_name']})")
+    print(f"RISK SUMMARY: {summary['company_name']} (analyzed as {SAMPLE_CO_PROFILE['company_name']})")
     print(f"Latest FY: {summary['latest_year']}  |  Years analyzed: {', '.join(summary['years_analyzed'])}")
     print(f"Trend data available: {summary['trend_data_available']}")
     print('=' * 70)

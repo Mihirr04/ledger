@@ -33,10 +33,10 @@ Real audited statements frequently have no per-row ruling lines at all
 edge case): pdfplumber's line-based table detection then either finds
 nothing, or worse, finds a degenerate table that merges several line
 items' figures into one shared multi-line cell. Three extraction
-strategies are tried per page -- ruled-line table detection, whitespace-
+strategies are tried per page: ruled-line table detection, whitespace-
 aligned table detection, and coordinate-based word clustering, which
 rebuilds the grid from each word's (x, y) position rather than relying on
-pdfplumber's own table-structure inference -- and all three are scored by
+pdfplumber's own table-structure inference. All three are scored by
 actually running their output through
 grid_extract.extract_sheet_with_note_detection and counting how many real
 values survived, rather than just checking a strategy returned something
@@ -481,8 +481,8 @@ _SCORE_MARGIN = 1.2
 
 def _extract_page_rows(page: "pdfplumber.page.Page", label: str) -> tuple[Optional[list[list]], str]:
     """Try three strategies for getting usable (label, values) rows from one
-    page — ruled-line table, whitespace-aligned table, coordinate-based
-    word clustering — and keep whichever recovers the most real data.
+    page (ruled-line table, whitespace-aligned table, coordinate-based
+    word clustering) and keep whichever recovers the most real data.
 
     All three are tried and scored rather than stopping at the first one
     that produces *something*, because "produced at least one row" isn't

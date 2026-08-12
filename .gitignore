@@ -1,4 +1,4 @@
-# Real deal data — never commit
+# Real deal data: never commit
 data/
 *.xlsx
 *.xls

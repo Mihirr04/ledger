@@ -39,10 +39,10 @@ _MONTHS = {
 # "31 Mar 2024", "31-Mar-2024", "31st March, 2024". Checked first: most
 # specific and least likely to false-positive on unrelated text.
 _DATE_PATTERN = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?[\s/-]+([A-Za-z]+)[\s/,-]+(\d{4})")
-# "FY 2023-24", "FY2023-24", "2023-24" -- a year range, the most common
+# "FY 2023-24", "FY2023-24", "2023-24": a year range, the most common
 # heading on Indian comparative statements.
 _RANGE_PATTERN = re.compile(r"(?:FY\s*)?(\d{4})\s*[-/]\s*(\d{2,4})", re.IGNORECASE)
-# "FY24", "FY 2024", "FY-24" -- a single year, assumed to be the FY end year.
+# "FY24", "FY 2024", "FY-24": a single year, assumed to be the FY end year.
 _SINGLE_FY_PATTERN = re.compile(r"FY\s*(\d{2,4})\b", re.IGNORECASE)
 # A bare 4-digit year with nothing else useful nearby. Last resort.
 _BARE_YEAR_PATTERN = re.compile(r"\b(20\d{2})\b")

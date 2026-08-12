@@ -1,12 +1,12 @@
 """
-Sample Co — placeholder company profile.
+Sample Co: placeholder company profile.
 
 This is not a real deal. Every number and pointer below is invented for
 demo and test purposes so the repo is runnable end-to-end (tests, the
 /profiles endpoint, the frontend picker) without any real covenant data
 ever being committed. Real company profiles are kept in local files that
 match `profiles/*.py` but are individually gitignored (see profiles/__init__.py
-and .gitignore) — they never leave the local machine or the deployment.
+and .gitignore). They never leave the local machine or the deployment.
 """
 
 SAMPLE_CO_PROFILE = {

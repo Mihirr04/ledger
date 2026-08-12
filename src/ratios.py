@@ -2,7 +2,7 @@
 Ratio engine.
 
 Takes a Financials object, returns a dict of computed ratios. Any ratio whose
-inputs are missing is returned as None rather than raising — the flagging layer
+inputs are missing is returned as None rather than raising. The flagging layer
 decides how to handle missing data.
 
 Design principle: this module is pure computation. No thresholds, no flags,
@@ -75,7 +75,7 @@ def compute_year_ratios(year: YearData) -> dict:
         ),
     }
 
-    # Cash conversion cycle — derived from the three components
+    # Cash conversion cycle, derived from the three components
     inv_d = ratios["inventory_days"]
     rec_d = ratios["receivable_days"]
     pay_d = ratios["payable_days"]
@@ -91,7 +91,7 @@ def compute_year_ratios(year: YearData) -> dict:
 
 
 def compute_trend_ratios(latest: YearData, prior: YearData) -> dict:
-    """Trend deltas — only meaningful with 2+ years of data.
+    """Trend deltas, only meaningful with 2+ years of data.
 
     These are the growth-quality signals: revenue vs receivables, revenue vs
     cash from operations, EBITDA vs CFO. Divergence in any of these is a

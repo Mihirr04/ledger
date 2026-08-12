@@ -1,4 +1,4 @@
-## Render Blueprint — deploys both services from this one repo.
+## Render Blueprint: deploys both services from this one repo.
 ##
 ## Use via Render dashboard: New + -> Blueprint -> connect this repo ->
 ## Render finds this file and proposes both services below. You still have
@@ -8,7 +8,7 @@
 ## real values here. The two URL-dependent ones (LEDGER_ALLOWED_ORIGINS,
 ## VITE_API_BASE_URL) can't be filled in correctly until the *other*
 ## service's URL exists, so on a first deploy leave them blank and go back
-## and set them after both services are live — see README.md's Deployment
+## and set them after both services are live. See README.md's Deployment
 ## section for the exact walkthrough either way (Blueprint or manual).
 ##
 ## Both services are free tier: they spin down after 15 minutes idle and
