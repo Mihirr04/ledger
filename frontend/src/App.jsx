@@ -9,6 +9,7 @@ import TrendCoverage from "./components/TrendCoverage.jsx";
 import TrendDetail from "./components/TrendDetail.jsx";
 import StatusStrip from "./components/StatusStrip.jsx";
 import LoginGate from "./components/LoginGate.jsx";
+import AppHeader from "./components/AppHeader.jsx";
 
 export default function App() {
   // Everything below lives only in React state for the life of the page.
@@ -30,7 +31,11 @@ export default function App() {
   const [showTrendDetail, setShowTrendDetail] = useState(false);
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
-  function loadProfiles() {
+  // afterLogin distinguishes the 401 on first page load, when no credential
+  // has been entered yet and none is expected, from a 401 following an
+  // actual attempt. Reporting the first one as "Invalid credentials" told
+  // the user they had got something wrong before they had typed anything.
+  function loadProfiles(afterLogin = false) {
     fetchProfiles()
       .then((data) => {
         setNeedsAuth(false);
@@ -41,18 +46,20 @@ export default function App() {
         if (err instanceof AuthError) {
           clearCredentials();
           setNeedsAuth(true);
-          setAuthError(err.message);
+          setAuthError(afterLogin ? err.message : null);
         } else {
           setProfilesError(err.message);
         }
       });
   }
 
-  useEffect(loadProfiles, []);
+  useEffect(() => {
+    loadProfiles();
+  }, []);
 
   function handleLogin(username, password) {
     setCredentials(username, password);
-    loadProfiles();
+    loadProfiles(true);
   }
 
   async function handleAnalyze(e) {
@@ -95,10 +102,7 @@ export default function App() {
 
   return (
     <div className="page">
-      <header>
-        <h1>Ledger</h1>
-        <p className="subtitle">First pass credit screening on target company financials.</p>
-      </header>
+      <AppHeader />
 
       {profilesError && <div className="banner banner-error">{profilesError}</div>}
 
